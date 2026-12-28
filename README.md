@@ -1,0 +1,377 @@
+# @arcady/sdk
+
+Build a game you control by pedaling. In [Slingshot](https://github.com/lionpal/slingshot), you can tuck your ship into a cargo tug's wake. Pedal too gently and the tug pulls away. Push too hard and you fly past it. The trick is to stay in the beam.
+
+Arcady reads the bike, works out what 85% effort means for this rider and draws the workout controls over your canvas. You decide what happens at 85%.
+
+[Developer guide](https://arcady.app/develop) | [npm](https://www.npmjs.com/package/@arcady/sdk) | [My Worlds](https://arcady.app/my-worlds)
+
+~~~sh
+npm install @arcady/sdk
+~~~
+
+## Run Slingshot in the web simulator
+
+You can do this on a laptop without a bike. The simulator is built into [My Worlds](https://arcady.app/my-worlds). There's no local server to start. 250 MB free for everyone. An Arcady Pass gets you 10 GB.
+
+1. [Download Slingshot](https://arcady.app/world-guide/slingshot.zip) and leave it zipped.
+2. Sign in to the [developer dashboard](https://arcady.app/develop/dashboard) as the account owner. Turn on **Show My Worlds on Home**.
+3. Upload the ZIP with game ID `slingshot` and version `1.0.0`. If you already have that version, use it or pick a new version number.
+4. Open [My Worlds](https://arcady.app/my-worlds) in your browser and click **Ride** beside the version you uploaded. Drag the effort slider up to start moving. Drop it to zero to coast.
+5. At the shipyard, pick **Cargo Tug Draft**. Move the slider into the highlighted band, then above it. Watch the hold meter as you cross the upper edge. On your next ride, leave the choice alone to see the default.
+
+If you see a blank page after opening `world.js` directly, the game is waiting for Arcady to connect. Use **Ride**. If the game stays on the loading screen there too, check that you call `world.ready()` before waiting for the first pedal stroke.
+
+[See the simulator controls and upload screens](https://arcady.app/develop).
+
+## Change a rule in Slingshot
+
+Use Node.js 22 or newer.
+
+~~~sh
+git clone https://github.com/lionpal/slingshot.git
+cd slingshot
+npm ci
+npm run check
+~~~
+
+This runs the tests and builds `world.zip` with the game, models and sound. In [rendezvous.ts](https://github.com/lionpal/slingshot/blob/main/src/gameplay/rendezvous.ts), raise the tug reward from 180 to 250. Update the expected points in [the ride test](https://github.com/lionpal/slingshot/blob/main/tests/ride.test.mjs), run `npm run check` again and upload `world.zip` as `slingshot` version `1.0.1`. Both versions stay playable.
+
+## Build a two-minute game
+
+In **Sunrise**, each second of pedaling lifts the sun. Effort controls how brightly it glows. Coasting leaves it hanging in place. After two minutes of moving, the rider earns 100 points. You can change the glow without changing how long a ride takes.
+
+In an empty directory, run these commands.
+
+~~~sh
+npm init -y
+npm install @arcady/sdk
+npm install --save-dev esbuild
+~~~
+
+Save this as `main.ts`. Arcady supplies the canvas with ID `c`.
+
+~~~ts
+import { API_VERSION, connect } from '@arcady/sdk';
+
+const canvas = document.querySelector<HTMLCanvasElement>('#c')!;
+const ctx = canvas.getContext('2d')!;
+const world = await connect({
+  canvas,
+  manifest: {
+    apiVersion: API_VERSION,
+    id: 'sunrise',
+    version: '1.0.0',
+    title: 'Sunrise',
+    caption: 'Pedal until the sun is up.',
+    ageRating: 'everyone',
+    tiers: { basic: true, lite: true, full: true },
+    minutes: [2, 2],
+    machines: ['bike'],
+    needs: [],
+    motion: 'calm',
+    character: 'own',
+    badges: [],
+  },
+});
+
+function draw(progress: number) {
+  const width = canvas.clientWidth || innerWidth;
+  const height = canvas.clientHeight || innerHeight;
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+
+  ctx.fillStyle = '#191937';
+  ctx.fillRect(0, 0, width, height);
+  ctx.save();
+  ctx.fillStyle = '#ffcb68';
+  ctx.shadowColor = '#ff8b45';
+  ctx.shadowBlur = world.body.moving ? 60 * world.body.effort : 0;
+  ctx.beginPath();
+  const radius = Math.min(width, height) * 0.08;
+  ctx.arc(width / 2, height * (0.8 - 0.5 * progress), radius, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.restore();
+}
+
+let last = performance.now();
+let frameId: number;
+
+function tick(now: number) {
+  const dt = (now - last) / 1000;
+  last = now;
+  world.frame(dt);
+
+  const progress = Math.min(1, world.stats.movingSeconds / 120);
+  draw(progress);
+  world.afterRender();
+
+  if (progress === 1) {
+    world.finish({ score: 100 });
+    return;
+  }
+  frameId = requestAnimationFrame(tick);
+}
+
+draw(0);
+world.afterRender();
+world.ready();
+frameId = requestAnimationFrame(tick);
+world.onTeardown(() => cancelAnimationFrame(frameId));
+~~~
+
+Bundle it as a browser module and pack it.
+
+~~~sh
+npx esbuild main.ts --bundle --format=esm --outfile=dist/world.js
+npx arcady-pack dist
+~~~
+
+Upload `world.zip` as `sunrise` version `1.0.0` and open it in the simulator. Try 30 seconds of pedaling, 10 seconds of coasting and another 90 seconds of pedaling. The sun should reach the top after 130 seconds on your watch. Pause halfway through and check that it stays put.
+
+## How a round works
+
+Arcady loads your module, then your game calls `connect`. Your game draws the first picture and sends `ready`. From then on, bike readings and animation frames arrive independently. The slider takes the bike's place in the browser.
+
+![Arcady and the game exchange a manifest, readings and a result.](./diagrams/round.png)
+
+<details>
+<summary>Mermaid source</summary>
+
+```mermaid
+sequenceDiagram
+    participant P as Arcady player
+    participant S as SDK
+    participant G as Your game
+    G->>S: connect with canvas and manifest
+    S->>P: Hello
+    P-->>S: Rider, session, capabilities and memory
+    S-->>G: Connected world
+    G->>G: Draw first frame
+    G->>S: afterRender and ready
+    S->>P: Ready for the rider
+    par Whenever effort changes
+        P->>S: Timestamped sample
+        S-->>G: reading event
+    and Every animation frame
+        G->>S: frame with elapsed seconds
+        G->>G: Read body and stats, update and draw
+        G->>S: afterRender
+    end
+    G->>S: finish with score
+    S->>P: Result
+```
+
+</details>
+
+## What to read each frame
+
+Call `world.frame(dt)` with elapsed **seconds** before reading the bike. Call `world.afterRender()` after drawing and `world.ready()` after the first picture of each round. The SDK clock stops during a pause. If you move anything on your own clock, check `world.paused` too.
+
+| Value | Use it for |
+| --- | --- |
+| `world.body.effort` | Brightness, thrust or another immediate response. 0.85 means 85% of this rider's reference effort. |
+| `world.body.moving` | Checking that the rider is still pedaling. Smoothed effort can linger after they stop. |
+| `world.stats.effortSeconds` | Charging a boost. Ten seconds at 50% adds five. |
+| `world.stats.movingSeconds` | A timer that waits for the rider. |
+| `world.stats.elapsedSeconds` | A timer that keeps running when the rider coasts. |
+| `world.stats.distanceMeters` | Distance covered while moving, when the host supplies speed. |
+
+## What makes a choice matter?
+
+In this smaller version of Slingshot's shipyard, the rider can bank 100 points or risk them for 180. The cargo tug has an upper limit, so a rider who's already pushing hard may need to ease off. That's a different move from a sprint to the finish.
+
+![The rings award 100 points. Drafting earns 180 if the rider holds the band for ten seconds.](./diagrams/choice.png)
+
+<details>
+<summary>Mermaid source</summary>
+
+```mermaid
+flowchart TD
+    A[Open the shipyard choice] --> B{Which route?}
+    B -->|Beacon Rings or no tap| C[Bank 100 points]
+    B -->|Cargo Tug Draft| D[Show a 3 second countdown]
+    D --> E[Track 20 seconds in the beam]
+    E --> F{At least 10 seconds in range?}
+    F -->|Yes| G[Bank 180 points]
+    F -->|No| H[No bonus]
+    C --> I[Rejoin the course]
+    G --> I
+    H --> I
+```
+
+</details>
+
+The card tells the rider what to expect. `world.sprint` starts the actual effort check. Here, `need: 0.5` means half of the 20-second window in the 83 to 97% band. For a push of at least 85%, set `effort: 0.85` and leave out `max`. Slingshot also [scales the band](https://github.com/lionpal/slingshot/blob/main/src/gameplay/rendezvous.ts) with the selected difficulty.
+
+~~~ts
+import type { ArcadyWorld } from '@arcady/sdk';
+
+async function departure(world: ArcadyWorld) {
+  const choice = await world.choose({
+    id: 'shipyard',
+    default: 'rings',
+    options: [
+      { key: 'rings', name: 'Beacon Rings', detail: 'Glide through for 100 style.' },
+      {
+        key: 'tug',
+        name: 'Cargo Tug Draft',
+        detail: 'Hold steady for 180 style.',
+        effort: { min: 0.83, max: 0.97, seconds: 20 },
+      },
+    ],
+  });
+  if (choice === null) return null;
+  if (choice === 'rings') return 100;
+  const won = await world.sprint({
+    effort: 0.83,
+    max: 0.97,
+    seconds: 20,
+    need: 0.5,
+    label: 'Stay in the beam',
+  });
+  if (won === null) return null;
+  return won ? 180 : 0;
+}
+~~~
+
+Keep drawing while the rider decides. Add the returned points once.
+
+- Offer two or three options with unique lowercase keys. Riders have eight seconds to change the selection. If they keep their hands on the bars, the default wins.
+- The effort on the card is a preview. Calling `sprint` starts the challenge. Its defaults are a three-second lead-in and 80% of the interval on target. Set `max` for an effort band, `intro` for the lead-in and `need` for the required share.
+- `await world.ride({ meters: 300 })` waits for another 300 meters. It needs speed data. It returns the stats for that leg and leaves the game running.
+- All three calls return `null` if the round ends, restarts or gets torn down while you wait. A missed sprint returns `false`, so check for `null` explicitly.
+
+For a choice that survives closing the game, use `world.choices.createRideChoice(id, options, { defaultIndex: 0 })`. Call `open()` once and `step(dt, world.paused)` each frame until it returns an index. Save `choice.save()` in `world.save(...)` and pass the saved value to `choice.reset(saved)` on resume. Use `world.holds.start` for challenges that need checkpoints or custom feedback.
+
+## Score a ride between frames
+
+A phone drawing 15 frames per second and a tablet drawing 60 can receive exactly the same bike samples. If you award one point per frame above 85%, the tablet can earn four times as much. Even multiplying by `dt` can miss a short surge between frames.
+
+![Animation uses smoothed effort. Scoring uses elapsed time between samples.](./diagrams/scoring.png)
+
+<details>
+<summary>Mermaid source</summary>
+
+```mermaid
+flowchart LR
+    A[Bike or slider] --> B[Timestamped readings]
+    B --> C[Latest target]
+    C --> D[Smoothed effort on each frame]
+    D --> E[Engine glow]
+    B --> F[Time between consecutive readings]
+    F --> G[Seconds above target]
+    G --> H[Bonus points]
+```
+
+</details>
+
+This timer credits each interval to the previous sample. If the rider drops below target at 1,250 ms after crossing it at 1,000 ms, they earn 0.25 seconds. A gap longer than a second is treated as a disconnected sensor in this example. Choose a cutoff that fits your input rate.
+
+~~~ts
+let previous: { at: number; onTarget: boolean } | undefined;
+let heldSeconds = 0;
+
+world.on('reading', ({ body, hostTs }) => {
+  if (previous?.onTarget) {
+    const gap = hostTs - previous.at;
+    if (gap > 0 && gap <= 1000) heldSeconds += gap / 1000;
+  }
+  previous = {
+    at: hostTs,
+    onTarget: body.moving && body.effort >= 0.85,
+  };
+});
+
+world.on('paused', () => { previous = undefined; });
+world.on('again', () => {
+  previous = undefined;
+  heldSeconds = 0;
+});
+~~~
+
+Save `heldSeconds` and any custom filter state in a checkpoint with `world.save(...)`. On resume, restore the total and start with a fresh timestamp. Time spent away from the game should earn zero points.
+
+## Finish at the line
+
+Call `world.finish({ score, closingSeconds: 40 })` when the result is known. The host gets it immediately. A closing scene can run for up to 45 seconds before the results card appears. The rider can still leave.
+
+## Memory across rides
+
+Arcady loads the current rider's save before `connect()` returns. In Poko Tamer, you could keep the names of the creatures a rider has befriended.
+
+```js
+const { memory } = world;
+const pokos = new Set(memory.kept?.pokos ?? []);
+
+function befriend(name) {
+  pokos.add(name);
+  memory.keep({ pokos: [...pokos] });
+}
+```
+
+`memory.kept` starts at `null`. Each call to `keep` updates it locally and queues a replacement save. Keep the whole save within 4,000 characters of JSON. Save after a milestone, while the game is still running. Read `memory.rides` for the number of completed rides.
+
+Arcady picks the save from the signed-in rider, creator and world ID. Versions share it, so handle older saves when you change the format. Use a different world ID for a fresh start.
+
+To share progress between games, register a namespace in **Shared saves** on your [dashboard](https://arcady.app/develop/dashboard). Link each build that should read and write it. Both games use the same `memory` API and share the ride count too. The namespace starts empty. Switching back to **World save** restores the original progress. Other creators can use the same name without gaining access.
+
+## Mark a film moment
+
+Call this once when something worth replaying happens.
+
+```ts
+world.moment({
+  kind: 'near-miss',
+  label: 'Under the main gun',
+  score: 6,
+  before: 4,
+  after: 3,
+});
+```
+
+Here the interesting part starts four seconds before the ship clears the gun. The score ranks the shot against other moments in this ride. It adds nothing to the rider's points. You can request up to nine seconds before and six after. On the web, pause to save the last ten seconds or save the highest-scoring moment at the finish. The browser records the game canvas without sound.
+
+## Courses and ghosts
+
+A fixed course can declare `race: { meters: 10000 }, edition: 1` in the manifest. Supported lengths are 2, 5, 10 and 20 km. Use `world.race?.distanceMeters` for position and `speedMps` for speed. When the host signals `distanceReached`, tally the score and call `world.finish(...)`.
+
+Look for `kind === 'last'` in `world.race?.ghosts`. It's the previous ride, which may be slower than the rider's best. A first ride has no ghost. Bump the edition if you change the course or physics enough to make the comparison unfair.
+
+For a branching route, keep track of the path yourself. A distance alone can't tell you which fork someone took.
+
+## Events and tests
+
+`world.on('started', handler)` fires when pedaling starts. Other events include `stopped`, `surge` (a sudden rise in effort), `paused`, `resumed` and `completed`. The return value unsubscribes the handler. Set `restarts: true` to handle `again` in the same scene. Release resources with `world.onTeardown`.
+
+For tests without a bike, pair `createMemoryTransportPair()` with `createWebWorldHost()`. The host controller is available from `@arcady/sdk/host` and message schemas from `@arcady/sdk/protocol`.
+
+## Load files as you ride
+
+Put world.js at the top of dist/ and keep your assets beside it or in subfolders. Run `npx arcady-pack dist` with Node 22 or later, or ZIP that folder yourself. Upload world.zip in Developer Mode. A single world.js still works for a game without assets.
+
+```ts
+const url = await world.assets.url("models/slingshot/dart.glb");
+try { await loader.loadAsync(url); } finally { URL.revokeObjectURL(url); }
+const map = await world.assets.bytes("models/slingshot/comet.glb");
+const intro = world.assets.stream("models/slingshot/cruiser.glb", { start: 0, end: 65536 });
+```
+
+Each path is relative to world.js and case-sensitive. No leading slash or dot segments. The host reads only the requested file from your active version. A URL waits for that file and stays local to the player. Use stream for backpressure, a byte range (end exclusive) or cancellation with an AbortSignal. Keep the render loop going while loading. Use small self-contained models, load the next scene before you reach it and release old URLs and GPU resources.
+
+For CI set ARCADY_TOKEN as a secret on the upload step only, then run `npx arcady-upload my-game 1.0.0 world.zip`. If the connection drops, rerun the command with the same file and version to resume. A completed version is immutable. The ZIP and unpacked version including its file table must each fit in 250 MB on Free or 1 GB on Pass. To reuse space, select a version to replace in the dashboard. The old version stays playable until the upload succeeds. Keep world.js within 32 MB in a ZIP and use up to 4096 assets. See the [world guide](https://arcady.app/develop).
+
+## Work on the SDK
+
+Use Node.js 22.13 or newer. From the root of this repository, run
+
+~~~sh
+npm ci
+npm run typecheck
+npm test
+npm run build
+~~~
+
+Start with [world.ts](src/world.ts) to see what a game receives from Arcady. [protocol.ts](src/protocol.ts) defines the messages that cross the bridge. The [SDK tests](src/sdk.test.ts) pair a world with an in-memory host so you can exercise a ride without a bike. The [archive tests](src/archive.test.ts) cover packing and reading game files.
+
+[MIT license](LICENSE)
