@@ -4,7 +4,7 @@ Build a game you control by pedaling. In [Slingshot](https://github.com/lionpal/
 
 Arcady reads the bike, works out what 85% effort means for this rider and draws the workout controls over your canvas. You decide what happens at 85%.
 
-[Developer guide](https://arcady.app/develop) | [npm](https://www.npmjs.com/package/@arcady/sdk) | [My Worlds](https://arcady.app/my-worlds)
+[Developer guide](https://arcady.app/develop) | [Source on GitHub](https://github.com/lionpal/arcady-sdk) | [npm](https://www.npmjs.com/package/@arcady/sdk) | [My Worlds](https://arcady.app/my-worlds)
 
 ~~~sh
 npm install @arcady/sdk
