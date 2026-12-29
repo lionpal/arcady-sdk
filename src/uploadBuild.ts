@@ -66,7 +66,8 @@ export async function uploadBuild(world: string, version: string, file: Blob, op
       if (!res.ok) {
         const messages: Record<number, string> = {
           401: 'Check your sign-in or upload token.',
-          403: 'Check your Pass and Developer Mode.',
+          403: 'Check your account and turn on Developer Mode.',
+          428: 'Accept the upload terms at https://arcady.app/develop/dashboard first.',
           409: 'This version is already saved or the upload changed. Check My Worlds.',
           413: 'Delete a version to free up storage.',
           422: 'Upload interrupted. Retry the same file and version to resume.',

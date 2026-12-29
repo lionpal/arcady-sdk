@@ -95,6 +95,8 @@ export async function prepareUpload(zip: Blob, limit = maxUpload): Promise<Blob>
     const main =
       files.find((f) => f.filename === 'world.js') ??
       files.find((f) => f.filename.split('/').length === 2 && f.filename.endsWith('/world.js'));
+    if (!main && files.some(f => /(^|\/)src\/main\.[jt]sx?$/.test(f.filename)))
+      throw Error('This ZIP contains source code. Bundle your game and @arcady/sdk into world.js, then ZIP it with its assets.');
     if (!main) throw Error('Include world.js at the root of your ZIP.');
     const prefix = main.filename.slice(0, -8);
     if (!files.every((f) => f.filename.startsWith(prefix)))
@@ -122,4 +124,13 @@ export async function prepareUpload(zip: Blob, limit = maxUpload): Promise<Blob>
   } finally {
     await reader.close();
   }
+}
+
+export async function startupFiles(build: Blob) {
+  const header = readHeader(await build.slice(0, headerBytes).arrayBuffer());
+  if (!header) return { code: [0, build.size] as [number, number], files: [] };
+  const start = headerBytes + header.index;
+  const end = start + header.code;
+  const table = readTable(await build.slice(headerBytes, start).arrayBuffer(), end, build.size);
+  return { code: [start, end] as [number, number], files: [...table] };
 }

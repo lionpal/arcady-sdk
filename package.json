@@ -1,6 +1,6 @@
 {
   "name": "@arcady/sdk",
-  "version": "1.4.3",
+  "version": "1.5.0",
   "description": "Build bike-controlled games for Arcady with TypeScript or JavaScript.",
   "license": "MIT",
   "repository": {
@@ -37,15 +37,18 @@
   },
   "dependencies": {
     "@zip.js/zip.js": "2.29.0",
+    "playwright-core": "1.66.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "esbuild": "^0.28.2",
     "typescript": "^5.9.3",
     "vitest": "^5.1.1"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run src",
+    "test:startup": "npm run build && node --test tests/startup.test.mjs",
     "build": "tsc -p tsconfig.build.json",
     "prepack": "npm run build",
     "prepublishOnly": "npm run typecheck && npm test"
@@ -55,6 +58,7 @@
     "registry": "https://registry.npmjs.org/"
   },
   "bin": {
+    "arcady-check": "./bin/check.mjs",
     "arcady-pack": "./bin/pack.mjs",
     "arcady-upload": "./bin/upload.mjs"
   }

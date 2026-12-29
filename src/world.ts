@@ -29,7 +29,7 @@ import {
   type RiderSheet,
   RoundResult,
   type SessionV1,
-  type WorldManifestV1,
+  WorldManifestV1,
   type WorldToHostV1 as WorldToHostMessage,
 } from './protocol.js';
 import { createRaceClock, type RaceClock, type RaceState } from './race.js';
@@ -181,6 +181,12 @@ export interface ConnectOptions {
 export function connect(opts: ConnectOptions): Promise<ArcadyWorld> {
   if (opts.manifest.apiVersion !== API_VERSION) {
     return Promise.reject(new Error(`Manifest apiVersion must be ${API_VERSION}`));
+  }
+  // A rejected hello otherwise leaves connect() waiting for an init that cannot arrive.
+  const manifest = WorldManifestV1.safeParse(opts.manifest);
+  if (!manifest.success) {
+    const details = manifest.error.issues.map(issue => issue.path.join('.') + ': ' + issue.message);
+    return Promise.reject(new Error('Invalid manifest: ' + details.join(', ')));
   }
 
   const transport = opts.transport ?? autoTransport();

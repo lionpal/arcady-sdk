@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { verify } from './verify.mjs';
 import { uploadBuild } from '../dist/uploadBuild.js';
 import { openAsBlob } from 'node:fs';
 import { prepareUpload, maxUpload } from '../dist/archive.js';
@@ -14,5 +15,11 @@ const source = await openAsBlob(file);
 const body = /\.zip$/i.test(file) ? await prepareUpload(source) : source;
 if (!/\.(zip|m?js)$/i.test(file) || !body.size || body.size > maxUpload)
   throw Error('Expected a ZIP or JavaScript module up to 1 GB.');
+try {
+  await verify(body);
+} catch (error) {
+  console.error('Upload stopped. ' + error.message);
+  process.exit(1);
+}
 await uploadBuild(game, version, body, { token: process.env.ARCADY_TOKEN });
 console.log('Saved ' + game + ' ' + version + ' to My Worlds.');

@@ -359,6 +359,19 @@ const intro = world.assets.stream("models/slingshot/cruiser.glb", { start: 0, en
 
 Each path is relative to world.js and case-sensitive. No leading slash or dot segments. The host reads only the requested file from your active version. A URL waits for that file and stays local to the player. Use stream for backpressure, a byte range (end exclusive) or cancellation with an AbortSignal. Keep the render loop going while loading. Use small self-contained models, load the next scene before you reach it and release old URLs and GPU resources.
 
+## Check a build before you upload
+
+Run `npx arcady-check world.zip` or `npx arcady-check world.js`. You don't need a token or a bike. The upload command runs the same check before it reserves a version, so you can fix an error and try the same version again.
+
+The check opens a fresh, sandboxed browser with a phone-sized canvas and an empty save. It uses Chrome, Edge or Playwright Chromium. On a machine without a browser, run `npx playwright-core install chromium` first. In CI use a non-root account with the Chromium sandbox available.
+
+1. Bundle your dependencies into `world.js`. Include models and sound in the ZIP with the exact paths you pass to `world.assets`.
+2. Call `await connect({ manifest, canvas })` at startup. Use API version 1 and include bike support. The Sunrise example above has a complete manifest.
+3. Draw the first scene and call `world.ready()` before waiting for the rider to pedal. The check allows 45 seconds for startup.
+4. The test rider pedals at 60% effort, then 110%. The SDK must still answer the host after those readings.
+
+The check exits with a nonzero status on failure. If it passes, try a full ride in the simulator. Watch the game react to effort, pause and resume it, and check the finish screen. Only a ride can tell you whether the game looks right, loads later scenes and scores the way you intended.
+
 For CI set ARCADY_TOKEN as a secret on the upload step only, then run `npx arcady-upload my-game 1.0.0 world.zip`. If the connection drops, rerun the command with the same file and version to resume. A completed version is immutable. The ZIP and unpacked version including its file table must each fit in 250 MB on Free or 1 GB on Pass. To reuse space, select a version to replace in the dashboard. The old version stays playable until the upload succeeds. Keep world.js within 32 MB in a ZIP and use up to 4096 assets. See the [world guide](https://arcady.app/develop).
 
 ## Work on the SDK
