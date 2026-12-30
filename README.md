@@ -45,6 +45,23 @@ Each run prints one JSON line with elapsed seconds, distinct assets requested, t
 
 Ask for up to six captures before the time limit. The browser captures the game at or just after each requested time while the ride is running. Check that the action reads on both phone and tablet. The local player uses synthetic bike data, a fresh session and the basic graphics tier. Use the app to check its HUD, actual sensors and saved progress across rides.
 
+## Check a returning rider
+
+Star Trail adds a star every three seconds of pedaling. End a ride early and the stars you earned should still be there tomorrow.
+
+~~~sh
+npx --package @arcady/sdk arcady-create evening-ride stars
+cd evening-ride
+npm install
+npm run test:memory
+~~~
+
+Compare the first ride’s four-second PNG with the next ride’s one-second PNG. Both should show one star. At four seconds on the second ride you should see two.
+
+For your own build, run `npx arcady-test world.zip --seconds 5 --revisit --at 1,4`. Each visit gets five seconds. The second browser starts with the last valid `memory.keep()` snapshot and the count of completed rides. The JSON lists both visits. `restored` tells you the second browser received a snapshot. Check a visible change or assert the expected score to prove your game used it.
+
+In Node, import `simulateRevisit` from `@arcady/sdk/testing` and pass it a bundled JS Blob or the result of `prepareUpload(zip)` from `@arcady/sdk/archive`. The two reports include PNG bytes in `images`. Each test starts fresh. Use a signed-in ride to check actual account sync.
+
 ## Run Slingshot in the web simulator
 
 You can do this on a laptop without a bike. The simulator is built into [My Worlds](https://arcady.app/my-worlds). There's no local server to start. 250 MB free for everyone.

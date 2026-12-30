@@ -5,6 +5,7 @@ export async function checkStartup(input: {
   files: [string, { start: number; size: number }][];
   build?: Blob;
   timeout?: number;
+  memory?: { rides: number; kept?: string };
   ride?: { seconds: number; rider: string; layout: 'phone' | 'tablet' };
 }) {
   const build = input.build ?? document.querySelector('input')!.files![0]!;
@@ -17,7 +18,8 @@ export async function checkStartup(input: {
   frame.setAttribute('aria-hidden', 'true');
   frame.style.cssText = 'position:fixed;top:0;left:0;width:390px;height:760px;opacity:0;pointer-events:none';
   const ride = input.ride;
-  const report = { elapsed: 0, assets: 0, progress: null as number | null, saves: 0, finished: false, score: null as number | null };
+  const memory = input.memory ?? { rides: 0 };
+  const report = { memory, elapsed: 0, assets: 0, progress: null as number | null, saves: 0, finished: false, score: null as number | null };
   if (ride) {
     frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;pointer-events:none';
     Object.assign(window, { rideReport: report });
@@ -119,7 +121,7 @@ export async function checkStartup(input: {
         send('init', {
           rider: { id: 'preview', name: 'Rider', username: 'rider', character: 'cyclist',
             palette: { main: '#ff4d94', accent: '#38bdf8' }, cosmetics: [], level: 1 },
-          session: { memory: { rides: 0 }, phase: 'main', budgetSeconds: 1200, curveScale: 1, seed: 42,
+          session: { memory, phase: 'main', budgetSeconds: 1200, curveScale: 1, seed: 42,
             ...(meters ? { race: { meters, ghosts: [] } } : {}) },
           caps: { machine: 'bike', power: true, resistance: false, heartRate: false, buttons: false,
             lean: false, reducedMotion: false, qualityTier: 'basic', layout: ride?.layout ?? 'phone',
@@ -155,11 +157,15 @@ export async function checkStartup(input: {
         timer = window.setInterval(pedal, 50);
       } else if (ride && ready && m.type === 'finish') {
         report.finished = true;
+        if ((m.result?.outcome ?? 'completed') === 'completed') memory.rides++;
         if (Number.isFinite(m.result?.score)) report.score = m.result.score;
         end();
       } else if (ride && ready && m.type === 'progress' && Number.isFinite(m.fraction)) {
         report.progress = m.fraction;
-      } else if (ride && ready && m.type === 'remember') {
+      } else if (ride && initialized && m.type === 'remember') {
+        if (typeof m.kept !== 'string' || m.kept.length > 4000) return end('Invalid memory size.');
+        try { JSON.parse(m.kept); } catch { return end('Invalid memory JSON.'); }
+        memory.kept = m.kept;
         report.saves++;
       } else if (m.type === 'pong' && (ride ? report.elapsed >= ride.seconds : tick === 12) && m.seq === 12) {
         responded = true;

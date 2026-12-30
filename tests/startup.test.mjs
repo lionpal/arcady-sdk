@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { prepareUpload } from '../dist/archive.js';
-import { simulateRide } from '../bin/testing.mjs';
+import { simulateRide, simulateRevisit } from '../bin/testing.mjs';
 import { verify } from '../bin/verify.mjs';
 
 async function game(start, extra = {}) {
@@ -111,3 +111,27 @@ test('reject invalid options before launching a browser', async () => {
   await assert.rejects(simulateRide(new Blob(), { seconds: 5, captureAt: [5] }), /before the end/);
   await assert.rejects(simulateRide(new Blob(), { seconds: -1 }));
 });
+
+for (const complete of [true, false]) {
+  test('fresh browser restores progress after ' + (complete ? 'finishing' : 'leaving early'), async () => {
+    const build = await game(`
+      const { memory } = world;
+      const returning = memory.kept !== null;
+      if (returning && memory.kept.fruit !== 3) throw Error('wrong snapshot');
+      if (memory.rides !== (returning && ${complete} ? 1 : 0)) throw Error('wrong ride count');
+      if (!returning) {
+        memory.keep({fruit: 1});
+        memory.keep({fruit: 3});
+      }
+      world.ready();
+      if (returning || ${complete}) world.finish({ score: returning ? memory.kept.fruit : 0 });
+    `);
+    const [first, second] = await simulateRevisit(build, { seconds: 1 });
+    assert.equal(first.finished, complete);
+    assert.equal(first.saves, 2);
+    assert.equal(second.restored, true);
+    assert.equal(second.score, 3);
+    assert.equal(second.completedRides, complete ? 2 : 1);
+    assert.equal('memory' in second, false);
+  });
+}

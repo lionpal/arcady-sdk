@@ -38,7 +38,7 @@ export async function verify(build, timeout = 45000) {
   console.log('Startup passed. The SDK responded after simulated pedaling.');
 }
 
-export async function run(build, timeout, ride) {
+export async function run(build, timeout, ride, memory) {
   const input = await startupFiles(build);
   const browser = await launch();
   let folder, watchdog;
@@ -60,7 +60,7 @@ export async function run(build, timeout, ride) {
     await page.setContent('<input hidden type="file">');
     await page.setInputFiles('input', path);
     const images = [];
-    const session = page.evaluate(checkStartup, { ...input, timeout, ride }).catch(error => {
+    const session = page.evaluate(checkStartup, { ...input, timeout, ride, memory }).catch(error => {
       // Module exceptions may contain untrusted strings. Only show one plain line.
       throw Error(error.message.split('\n')[0].replace(/^page.evaluate: Error: /, '').replace(/[\x00-\x1f\x7f-\x9f]/g, ''));
     });

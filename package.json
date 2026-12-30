@@ -1,6 +1,6 @@
 {
   "name": "@arcady/sdk",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Build bike-controlled games for Arcady with TypeScript or JavaScript.",
   "license": "MIT",
   "repository": {

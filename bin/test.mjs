@@ -4,12 +4,12 @@ import { openAsBlob, watchFile } from 'node:fs';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { prepareUpload, maxUpload } from '../dist/archive.js';
-import { simulateRide } from './testing.mjs';
+import { simulateRide, simulateRevisit } from './testing.mjs';
 
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     seconds: { type: 'string' }, rider: { type: 'string' }, layout: { type: 'string' },
-    at: { type: 'string' }, watch: { type: 'boolean' }, 'require-finish': { type: 'boolean' },
+    revisit: { type: 'boolean' }, at: { type: 'string' }, watch: { type: 'boolean' }, 'require-finish': { type: 'boolean' },
   } });
   const [path = 'world.zip'] = positionals;
   if (positionals.length > 1 || !/\.(zip|m?js)$/i.test(path)) throw Error('Pass one world.zip or bundled JS file.');
@@ -26,18 +26,23 @@ async function main() {
       const file = await openAsBlob(path);
       if (!file.size || file.size > maxUpload) throw Error('Expected a nonempty build up to 1 GB.');
       const build = /\.zip$/i.test(path) ? await prepareUpload(file) : file;
-      const { images, ...report } = await simulateRide(build, options);
-      const captures = [];
-      if (images.length) {
-        const folder = await mkdtemp('arcady-ride-');
-        for (const { at, png } of images) {
-          const output = join(folder, at + 's.png');
-          await writeFile(output, png);
-          captures.push(output);
+      const visits = values.revisit ? await simulateRevisit(build, options) : [await simulateRide(build, options)];
+      const reports = [];
+      for (const { images, ...report } of visits) {
+        const captures = [];
+        if (images.length) {
+          const folder = await mkdtemp('arcady-ride-');
+          for (const { at, png } of images) {
+            const output = join(folder, at + 's.png');
+            await writeFile(output, png);
+            captures.push(output);
+          }
         }
+        reports.push({ ...report, captures });
       }
-      const ok = !values['require-finish'] || report.finished;
-      console.log(JSON.stringify({ ok, ...report, captures, error: ok ? undefined : 'No world.finish() before timeout.' }));
+      const ok = !values['require-finish'] || reports.every(r => r.finished);
+      const result = values.revisit ? { visits: reports } : reports[0];
+      console.log(JSON.stringify({ ok, ...result, error: ok ? undefined : 'No world.finish() before timeout.' }));
       process.exitCode = ok ? 0 : 1;
     } catch (error) {
       fail(error);
