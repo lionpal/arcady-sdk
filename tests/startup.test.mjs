@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { prepareUpload } from '../dist/archive.js';
+import { simulateRide } from '../bin/testing.mjs';
 import { verify } from '../bin/verify.mjs';
 
 async function game(start, extra = {}) {
@@ -57,4 +58,56 @@ test('error after the first pedal stroke', async () => {
   await assert.rejects(verify(await game(`
     addEventListener('message', e => { if (e.data.type === 'body') throw Error('pedal failed') });
     world.ready();`)), /pedal failed/);
+});
+
+test('tablet capture and a hands-free finish after stopping', async () => {
+  const build = await game(`
+    let stopped = false;
+    addEventListener('message', ({data}) => {
+      if (data.type !== 'body') return;
+      if (!data.body.moving) stopped = true;
+      else if (stopped) world.finish({ score: 42 });
+      else world.progress(0.25);
+    });
+    world.ready();`);
+  const result = await simulateRide(build, { rider: 'stop', seconds: 7, captureAt: [1], layout: 'tablet' });
+  assert.equal(result.score, 42);
+  assert.equal(result.progress, 0.25);
+  assert.equal(result.finished, true);
+  assert.equal(result.images[0].png.readUInt32BE(16), 1024);
+  assert.equal(result.images[0].png.readUInt32BE(20), 768);
+});
+
+test('dropouts skip readings and resume without a zero sample', async () => {
+  const result = await simulateRide(await game(`
+    let last;
+    addEventListener('message', ({data}) => {
+      if (data.type !== 'body') return;
+      if (!data.body.moving) throw Error('unexpected stop');
+      if (data.hostTs - last > 2500) world.finish({score: 8});
+      last = data.hostTs;
+    });
+    world.ready();`), { rider: 'dropout', seconds: 7 });
+  assert.equal(result.score, 8);
+});
+
+test('idle never advances a race', async () => {
+  const result = await simulateRide(await game(`
+    addEventListener('message', ({data}) => {
+      if (data.type === 'race') world.progress(data.fraction);
+    });
+    world.ready();`, { race: { meters: 2000 } }), { seconds: 1, rider: 'idle' });
+  assert.equal(result.progress, 0);
+  assert.equal(result.finished, false);
+});
+
+test('runtime failures after startup include the cause', async () => {
+  const ride = code => simulateRide(code, { seconds: 3 });
+  await assert.rejects(ride(await game("world.ready(); setTimeout(() => { throw Error('late crash') }, 1100)")), /late crash/);
+  await assert.rejects(ride(await game("world.ready(); setTimeout(() => world.assets.bytes('late.glb'), 1100)")), /late.glb/);
+});
+
+test('reject invalid options before launching a browser', async () => {
+  await assert.rejects(simulateRide(new Blob(), { seconds: 5, captureAt: [5] }), /before the end/);
+  await assert.rejects(simulateRide(new Blob(), { seconds: -1 }));
 });

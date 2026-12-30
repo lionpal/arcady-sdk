@@ -34,14 +34,20 @@ async function launch() {
 }
 
 export async function verify(build, timeout = 45000) {
+  await run(build, timeout);
+  console.log('Startup passed. The SDK responded after simulated pedaling.');
+}
+
+export async function run(build, timeout, ride) {
   const input = await startupFiles(build);
   const browser = await launch();
-  let folder;
+  let folder, watchdog;
   try {
     folder = await mkdtemp(join(tmpdir(), 'arcady-check-'));
     const path = join(folder, 'ride.bin');
     await pipeline(build.stream(), createWriteStream(path, { mode: 0o600 }));
-    const page = await browser.newPage({ serviceWorkers: 'block' });
+    const viewport = ride?.layout === 'tablet' ? { width: 1024, height: 768 } : { width: 390, height: 760 };
+    const page = await browser.newPage({ serviceWorkers: 'block', viewport });
     await page.context().route('**/*', route => {
       if (route.request().url() !== 'https://slingshot.arcady.dev/worlds/player/v1/player.html?q=basic')
         return route.abort();
@@ -51,14 +57,28 @@ export async function verify(build, timeout = 45000) {
         body: player,
       });
     });
-    await page.setContent('<input type="file">');
+    await page.setContent('<input hidden type="file">');
     await page.setInputFiles('input', path);
-    await page.evaluate(checkStartup, { ...input, timeout }).catch(error => {
+    const images = [];
+    const session = page.evaluate(checkStartup, { ...input, timeout, ride }).catch(error => {
       // Module exceptions may contain untrusted strings. Only show one plain line.
       throw Error(error.message.split('\n')[0].replace(/^page.evaluate: Error: /, '').replace(/[\x00-\x1f\x7f-\x9f]/g, ''));
     });
-    console.log('Startup passed. The SDK responded after simulated pedaling.');
+    // A blocked renderer can also block its own JavaScript timeout.
+    const limit = new Promise((_, reject) => {
+      watchdog = setTimeout(() => reject(Error('Browser stopped responding.')), timeout + (ride?.seconds ?? 0) * 1000 + 10000);
+    });
+    const result = Promise.race([session, limit]);
+    for (const at of ride?.captureAt ?? []) {
+      const reached = page.waitForFunction(t => window.rideReport?.elapsed >= t, at, { timeout: 0 });
+      if (await Promise.race([result.then(() => true), reached.then(() => false)])) break;
+      const png = await page.screenshot({ timeout: 5000 });
+      images.push({ at, png });
+    }
+    const report = await result;
+    return { ...report, images };
   } finally {
+    clearTimeout(watchdog);
     await browser.close();
     if (folder) await rm(folder, { recursive: true, force: true });
   }

@@ -5,6 +5,7 @@ export async function checkStartup(input: {
   files: [string, { start: number; size: number }][];
   build?: Blob;
   timeout?: number;
+  ride?: { seconds: number; rider: string; layout: 'phone' | 'tablet' };
 }) {
   const build = input.build ?? document.querySelector('input')!.files![0]!;
   const files = new Map(input.files);
@@ -15,37 +16,60 @@ export async function checkStartup(input: {
   frame.tabIndex = -1;
   frame.setAttribute('aria-hidden', 'true');
   frame.style.cssText = 'position:fixed;top:0;left:0;width:390px;height:760px;opacity:0;pointer-events:none';
+  const ride = input.ride;
+  const report = { elapsed: 0, assets: 0, progress: null as number | null, saves: 0, finished: false, score: null as number | null };
+  if (ride) {
+    frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;pointer-events:none';
+    Object.assign(window, { rideReport: report });
+  }
   frame.src = 'https://slingshot.arcady.dev/worlds/player/v1/player.html?q=basic';
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<typeof report>((resolve, reject) => {
     let loaded = false, initialized = false, ready = false, stopped = false, responded = false;
+    let started = 0, distance = 0, movingSeconds = 0;
+    const assets = new Set<string>();
     let meters = 0, tick = 0, pending = 0, timer = 0;
     let reason = 'Could not load the Arcady player. Check your connection and try again.';
-    const deadline = window.setTimeout(() => end(reason), input.timeout ?? 45000);
+    let deadline = window.setTimeout(() => end(reason), input.timeout ?? 45000);
     function end(error?: string) {
       if (stopped) return;
       stopped = true;
       clearTimeout(deadline);
       clearInterval(timer);
       window.removeEventListener('message', receive);
-      frame.remove();
-      if (error) reject(new Error(error));
-      else resolve();
+      if (!ride) frame.remove();
+      if (error) reject(new Error(ride && ready ? report.elapsed.toFixed(2) + 's: ' + error : error));
+      else resolve(report);
     }
     function send(type: string, data: object, transfer: Transferable[] = []) {
       frame.contentWindow?.postMessage({ v: 1, from: 'host', hostTs: performance.now(), type, ...data }, '*', transfer);
     }
     function pedal() {
-      const effort = ++tick < 6 ? 0.6 : 1.1;
-      const watts = effort * 200;
-      send('body', { body: {
-        effort, rawEffort: effort, avg2sEffort: effort, watts, rawWatts: watts, avg2sWatts: watts,
-        cadenceRpm: 80, rawCadenceRpm: 80, avg2sCadenceRpm: 80,
-        speedMps: 8, reserve: 0.75, zone: effort > 1 ? 5 : 2, moving: true,
-      } });
-      if (meters) send('race', { seconds: tick / 20, fraction: Math.min(1, 0.4 * tick / meters), rate: 8 / meters, done: false });
-      if (tick === 12) {
+      const now = ride ? (performance.now() - started) / 1000 : ++tick / 20;
+      const dt = now - report.elapsed;
+      report.elapsed = now;
+      const phase = now % 12;
+      const effort = !ride ? (tick < 6 ? 0.6 : 1.1)
+        : ride.rider === 'idle' ? 0
+        : ride.rider === 'beginner' ? 0.45
+        : ride.rider === 'intervals' ? (phase < 4 ? 1.15 : 0.55)
+        : ride.rider === 'stop' && phase >= 2 && phase < 5 ? 0 : 0.75;
+      // During a dropout the browser keeps rendering with its last reading.
+      if (ride?.rider !== 'dropout' || phase < 2 || phase >= 5) {
+        const watts = effort * 200, rpm = effort ? 80 : 0;
+        const speed = ride ? effort * 10 : 8;
+        send('body', { body: {
+          effort, rawEffort: effort, avg2sEffort: effort, watts, rawWatts: watts, avg2sWatts: watts,
+          cadenceRpm: rpm, rawCadenceRpm: rpm, avg2sCadenceRpm: rpm,
+          speedMps: speed, reserve: 0.75, zone: effort > 1 ? 5 : 2, moving: effort > 0,
+        } });
+        distance += speed * dt;
+        if (effort) movingSeconds += dt;
+        if (meters) send('race', { seconds: movingSeconds, fraction: Math.min(1, distance / meters),
+          rate: speed / meters, done: distance >= meters });
+      }
+      if (ride ? now >= ride.seconds : tick === 12) {
         clearInterval(timer);
-        send('ping', { seq: tick });
+        send('ping', { seq: 12 });
       }
     }
     function receive(event: MessageEvent) {
@@ -74,7 +98,7 @@ export async function checkStartup(input: {
         return;
       }
       if (m?.type === 'startup-error' && typeof m.detail === 'string')
-        return end('Game error during startup: ' + m.detail.slice(0, 300));
+        return end((ready ? 'Game error: ' : 'Game error during startup: ') + m.detail.slice(0, 300));
       if (m?.type === 'module-error')
         return end('world.js failed to start. Check for startup exceptions and bundle all imports, including @arcady/sdk, into world.js.');
       if (!loaded || m?.from !== 'world') return;
@@ -98,12 +122,14 @@ export async function checkStartup(input: {
           session: { memory: { rides: 0 }, phase: 'main', budgetSeconds: 1200, curveScale: 1, seed: 42,
             ...(meters ? { race: { meters, ghosts: [] } } : {}) },
           caps: { machine: 'bike', power: true, resistance: false, heartRate: false, buttons: false,
-            lean: false, reducedMotion: false, qualityTier: 'basic', layout: 'phone',
+            lean: false, reducedMotion: false, qualityTier: 'basic', layout: ride?.layout ?? 'phone',
             safeAreaInsets: { top: 24, right: 0, bottom: 20, left: 0 } },
         });
       } else if (m.type === 'asset-read' && initialized) {
         const { id, path, offset, length } = m;
         if (typeof path !== 'string') return end('Invalid asset path.');
+        assets.add(path);
+        report.assets = assets.size;
         const file = files.get(path);
         if (!file) return end('Missing asset: ' + String(path).slice(0, 240) + '. Check the ZIP path and capitalization.');
         if (!Number.isSafeInteger(id) || !Number.isSafeInteger(offset) || offset < 0 || offset >= file.size ||
@@ -121,8 +147,21 @@ export async function checkStartup(input: {
         if (!initialized) return end('Wait for connect() before calling world.ready().');
         ready = true;
         reason = 'The game stopped responding after ready. Check the first few frames with bike data.';
+        if (ride) {
+          clearTimeout(deadline);
+          deadline = window.setTimeout(() => end('Game stopped responding.'), ride.seconds * 1000 + 5000);
+          started = performance.now();
+        }
         timer = window.setInterval(pedal, 50);
-      } else if (m.type === 'pong' && tick === 12 && m.seq === tick) {
+      } else if (ride && ready && m.type === 'finish') {
+        report.finished = true;
+        if (Number.isFinite(m.result?.score)) report.score = m.result.score;
+        end();
+      } else if (ride && ready && m.type === 'progress' && Number.isFinite(m.fraction)) {
+        report.progress = m.fraction;
+      } else if (ride && ready && m.type === 'remember') {
+        report.saves++;
+      } else if (m.type === 'pong' && (ride ? report.elapsed >= ride.seconds : tick === 12) && m.seq === 12) {
         responded = true;
         if (!pending) end();
       }

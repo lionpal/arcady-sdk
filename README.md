@@ -10,9 +10,44 @@ Arcady reads the bike, works out what 85% effort means for this rider and draws 
 npm install @arcady/sdk
 ~~~
 
+## Test a ride from the terminal
+
+Start with Sunrise, a two-minute ride where pedaling lifts the sun over the hills. Use Node 22 or newer and Chrome, Edge or Playwright Chromium. You can do this offline once the packages and browser are installed.
+
+~~~sh
+npx --package @arcady/sdk arcady-create morning-ride
+cd morning-ride
+npm install
+npm test
+npm run test:finish
+~~~
+
+Edit `main.ts`. Keep `npm run watch` open while you run `npm run build` in a second terminal. Each rebuilt ZIP starts a fresh ride and writes a screenshot. The watcher finishes the current test before starting the newest build.
+
+For an existing game, run these from the folder containing `world.zip`. You can also pass a bundled JavaScript file in its place.
+
+~~~sh
+npx arcady-test world.zip --rider stop --seconds 8 --at 1,4,7
+npx arcady-test world.zip --layout tablet --rider intervals --seconds 20 --at 3,10
+npx arcady-test world.zip --seconds 900 --require-finish
+~~~
+
+Each run prints one JSON line with elapsed seconds, distinct assets requested, the last progress fraction, memory write count, finish status, score and PNG paths. Times start at `world.ready()` and run in real time. A short preview can pass without finishing. Add `--require-finish` to fail if the game never calls `world.finish()`. A crash or missing asset fails either way.
+
+| Rider | What the game receives |
+| --- | --- |
+| `steady` (default) | 75% effort |
+| `beginner` | 45% effort |
+| `intervals` | Four seconds at 115%, then eight at 55%, repeated |
+| `idle` | Zero effort throughout |
+| `stop` | Steady with zero effort from seconds two to five in each 12-second cycle |
+| `dropout` | Same timing as stop, with sensor messages withheld during the gap |
+
+Ask for up to six captures before the time limit. The browser captures the game at or just after each requested time while the ride is running. Check that the action reads on both phone and tablet. The local player uses synthetic bike data, a fresh session and the basic graphics tier. Use the app to check its HUD, actual sensors and saved progress across rides.
+
 ## Run Slingshot in the web simulator
 
-You can do this on a laptop without a bike. The simulator is built into [My Worlds](https://arcady.app/my-worlds). There's no local server to start. 250 MB free for everyone. An Arcady Pass gets you 10 GB.
+You can do this on a laptop without a bike. The simulator is built into [My Worlds](https://arcady.app/my-worlds). There's no local server to start. 250 MB free for everyone.
 
 1. [Download Slingshot](https://arcady.app/world-guide/slingshot.zip) and leave it zipped.
 2. Sign in to the [developer dashboard](https://arcady.app/develop/dashboard) as the account owner. Turn on **Show My Worlds on Home**.

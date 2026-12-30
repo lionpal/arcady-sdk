@@ -1,6 +1,6 @@
 {
   "name": "@arcady/sdk",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Build bike-controlled games for Arcady with TypeScript or JavaScript.",
   "license": "MIT",
   "repository": {
@@ -33,6 +33,10 @@
     "./archive": {
       "types": "./dist/archive.d.ts",
       "import": "./dist/archive.js"
+    },
+    "./testing": {
+      "types": "./bin/testing.d.mts",
+      "import": "./bin/testing.mjs"
     }
   },
   "dependencies": {
@@ -60,6 +64,8 @@
   "bin": {
     "arcady-check": "./bin/check.mjs",
     "arcady-pack": "./bin/pack.mjs",
-    "arcady-upload": "./bin/upload.mjs"
+    "arcady-upload": "./bin/upload.mjs",
+    "arcady-test": "./bin/test.mjs",
+    "arcady-create": "./bin/create.mjs"
   }
 }
