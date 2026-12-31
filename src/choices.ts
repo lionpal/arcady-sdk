@@ -266,6 +266,7 @@ export function createPartyChoice(
     const votes: Array<{ index: ChoiceIndex; tapped: boolean; absGap: number }> = [];
     if (base.state.tapped) votes.push({ index: base.state.selected, tapped: true, absGap: 0 });
     for (const mate of party.mates) {
+      if (!mate.here || mate.done) continue;
       const v = readVote(mate.shared, name);
       if (v && v.t) votes.push({ index: v.i, tapped: true, absGap: Math.abs(mate.gap) });
     }

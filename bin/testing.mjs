@@ -47,13 +47,20 @@ export async function simulateRevisit(build, input = {}, previousBuild) {
 
 const partyOptions = options.pick({ seconds: true, layout: true, fps: true, failAsset: true }).extend({
   riders: z.array(options.pick({ rider: true, trace: true, fixture: true }).extend({
+    network: z.array(z.object({
+      at: z.number().min(0),
+      latencyMs: z.number().int().min(0).max(5000).default(0),
+      offline: z.boolean().default(false),
+    }).strict()).max(72001).default([]),
     ftp: z.number().int().min(1).max(1000).default(200),
   })).min(2).max(5),
 });
 
 export async function simulateParty(build, input) {
   const { riders, ...ride } = partyOptions.parse(input);
-  for (const { ftp, ...rider } of riders) {
+  for (const { ftp, network, ...rider } of riders) {
+    if (network.some(({ at }, i) => at > ride.seconds || i > 0 && at <= network[i - 1].at))
+      throw Error('Network changes need increasing timestamps within the ride.');
     parse({ ...ride, ...rider });
     if (rider.trace?.some(row => row.effort * ftp > 2500))
       throw Error('Keep power at or below 2500 watts in each rider trace.');

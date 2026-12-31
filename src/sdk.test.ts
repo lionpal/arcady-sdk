@@ -277,6 +277,14 @@ describe('@arcady/sdk end-to-end host <-> world plugins', () => {
     expect(world.party?.mates[0]?.gap).toBeGreaterThan(0);
     expect(readSharedChoiceVote(world.party?.mates[0]?.shared, 'fork')).toEqual({ k: 'fork', i: 2, t: true });
 
+    const confirmed: number[] = [];
+    world.on('partyActed', ({ n }) => confirmed.push(n));
+    for (const n of [0, 1, 1, 0, 2]) {
+      host.sendPartyActed({ n, at: 10, sender: 'mate-2', id: 'help-' + n, kind: 'help', data: '{}' });
+    }
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(confirmed).toEqual([0, 1, 2]);
+
     // Holds plugin
     const holdResults: Array<{ id: string; won: boolean }> = [];
     world.on('hold', (e) => holdResults.push({ id: e.id, won: e.won }));

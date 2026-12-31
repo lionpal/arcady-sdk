@@ -360,3 +360,45 @@ test('party: a renderer may need frames before ready without starting the ride',
   const reports = await simulateParty(code, { seconds: 1, riders: [{}, {}] });
   assert.deepEqual(reports.map(r => r.score), [1, 1]);
 });
+
+test('party: delayed room snapshots cannot undo a recovery and network loss preserves the bike', async () => {
+  const code = await game(`
+    const mate = world.party.mates[0];
+    let seen = false, away = false, recovered = false;
+    world.on('reading', ({hostTs}) => {
+      world.frame(0.05);
+      if (mate.here && mate.rawEffort === 1.1) {
+        if (recovered) throw Error('stale effort returned');
+        seen = true;
+      }
+      if (mate.rawEffort === 0.5) recovered = true;
+      if (seen && recovered && !mate.here && mate.rawEffort === 0) away = true;
+      if (hostTs === 9000) world.finish({ score: away && mate.here && mate.rawEffort === 0.5 ? 1 : 0 });
+    });
+    world.ready();`);
+  const trace = [{ at: 0, effort: 1.1 }, { at: 0.6, effort: 0.5 }];
+  const reports = await simulateParty(code, { seconds: 10, riders: [
+    { trace, network: [{ at: 0.35, latencyMs: 600 }, { at: 0.65 }] },
+    { trace, network: [{ at: 1.5, offline: true }, { at: 8.5 }] },
+  ] });
+  assert.deepEqual(reports.map(r => [r.score, r.readings]), [[1, 180], [1, 180]]);
+  assert.equal(reports[1].offlineTicks, 140);
+  assert.equal(reports[0].lateSnapshots, 6);
+});
+
+test('party: reconnect replays missed events before resolving a queued competing claim', async () => {
+  const code = await game(`
+    const seen = [];
+    const p = world.party;
+    world.on('partyActed', e => seen.push(e.sender));
+    world.on('reading', ({hostTs}) => {
+      if (hostTs === 500) p.act('rescue', {}, 'boat');
+      if (hostTs === 750) p.act('help', {});
+      if (hostTs === 1500) world.finish({ score: seen.join() === 'r2,r2,r1' ? 3 : 0 });
+    });
+    world.ready();`);
+  const reports = await simulateParty(code, { seconds: 2, riders: [
+    { network: [{ at: 0.2, offline: true }, { at: 1 }] }, {},
+  ] });
+  assert.deepEqual(reports.map(r => [r.score, r.replayed, r.missed]), [[3, 2, 1], [3, 0, 0]]);
+});

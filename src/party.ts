@@ -8,6 +8,16 @@ import {
   type PartyRider,
 } from './protocol.js';
 
+// Match Arcady room presence and extrapolation limits.
+const CARRY_SECONDS = 4;
+const AWAY_SECONDS = 6;
+
+function stop(mate: Mate) {
+  mate.moving = false;
+  mate.rate = mate.sideways = mate.effort = mate.rawEffort = mate.avg2sEffort = mate.cadenceRpm = 0;
+  mate.doing = '';
+}
+
 export interface Emoting {
   id: Emote;
   from: string;
@@ -77,9 +87,10 @@ export function createPartyClock(
 ): PartyClock {
   const mates: Mate[] = [];
   const seats: string[] = [];
-  let told = new Map<string, PartyBeat>();
+  let told = new Map<string, PartyBeat & { sampledAt: number }>();
   let mine = { seconds: 0, meters: 0, rate: 0 };
   let heard = false;
+  let lastSnapshot = -Infinity;
   let lastShared = '';
   let actSeq = 0;
   let shownEmotes = new Set<string>();
@@ -123,6 +134,7 @@ export function createPartyClock(
     told = new Map();
     mine = { seconds: 0, meters: 0, rate: 0 };
     heard = false;
+    lastSnapshot = -Infinity;
     lastShared = '';
     shownEmotes = new Set();
     Object.assign(state, {
@@ -158,7 +170,7 @@ export function createPartyClock(
           score: 0,
           done: false,
           seconds: null,
-          here: true,
+          here: false,
           shared: null,
           emote: null,
         })),
@@ -171,6 +183,9 @@ export function createPartyClock(
     state,
     reset,
     said(m) {
+      // One ordered room timeline per ride. A late response cannot rewind it.
+      if (m.seconds <= lastSnapshot) return;
+      lastSnapshot = m.seconds;
       if (!heard && m.meters > 1) {
         Object.assign(state, { seconds: m.seconds, meters: m.meters, rate: m.rate });
         for (const b of m.beats) {
@@ -179,12 +194,16 @@ export function createPartyClock(
         }
       }
       heard = true;
-      mine = { seconds: m.seconds, meters: m.meters, rate: m.rate };
+      const lag = Math.max(0, state.seconds - m.seconds);
+      mine = { seconds: m.seconds + lag, meters: m.meters + m.rate * Math.min(lag, CARRY_SECONDS), rate: m.rate };
       for (const b of m.beats) {
         const s = mates.find((x) => x.id === b.id);
         if (!s) continue;
         const was = told.get(b.id);
-        told.set(b.id, { ...b });
+        const age = (b.age ?? 0) + lag;
+        const sampledAt = m.seconds - (b.age ?? 0);
+        if (was && (was.done || (sampledAt + 0.001 < was.sampledAt && b.here && !b.done))) continue;
+        told.set(b.id, { ...b, age, sampledAt });
         Object.assign(s, {
           moving: b.moving,
           doing: b.doing ?? '',
@@ -194,8 +213,9 @@ export function createPartyClock(
           score: b.score,
           done: b.done,
           seconds: b.seconds,
-          here: b.here,
+          here: b.here && age < AWAY_SECONDS,
         });
+        if (!s.here || !s.moving || s.done || age >= CARRY_SECONDS) stop(s);
         if (b.shared !== was?.shared) s.shared = parseShared(b.shared);
       }
       for (const e of m.emotes ?? []) {
@@ -225,21 +245,24 @@ export function createPartyClock(
       for (const s of mates) {
         const b = told.get(s.id);
         if (b) {
-          const going = b.here && b.moving && !b.done ? b.rate : 0;
+          b.age = (b.age ?? 0) + dt;
+          if (b.age >= AWAY_SECONDS) s.here = false;
+          if (!s.here || b.done || b.age >= CARRY_SECONDS) stop(s);
+          const going = s.moving ? b.rate : 0;
           b.meters += going * dt;
           s.rate += (going - s.rate) * ease(0.6);
           const next = s.meters + s.rate * dt;
           s.meters = Math.max(s.meters, next + (b.meters - next) * ease(0.8));
           const targetAcross = b.across ?? 0;
-          const targetSideways = b.here && b.moving ? (b.sideways ?? 0) : 0;
+          const targetSideways = s.moving ? (b.sideways ?? 0) : 0;
           s.sideways += (targetSideways - s.sideways) * ease(0.35);
           s.across += (targetAcross - s.across) * ease(0.25);
-          s.effort += ((b.here ? b.effort : 0) - s.effort) * ease(0.5);
-          s.cadenceRpm += ((b.here ? b.cadenceRpm : 0) - s.cadenceRpm) * ease(0.5);
+          s.effort += ((s.moving ? b.effort : 0) - s.effort) * ease(0.5);
+          s.cadenceRpm += ((s.moving ? b.cadenceRpm : 0) - s.cadenceRpm) * ease(0.5);
         }
         s.gap = s.meters - state.meters;
         if (s.gap > 0) ahead++;
-        if (s.here) {
+        if (s.here && !s.done) {
           sum += s.effort;
           count++;
         }

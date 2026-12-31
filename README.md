@@ -94,6 +94,31 @@ Try switching the traces. Who gets a chance to recover? Can one rider carry on w
 
 This runs locally. My Worlds still opens solo, so keep a path through the game when `world.party` is null.
 
+### What if the connection drops?
+
+Give either rider a `network` schedule. This one delays incoming room snapshots by 600 ms, clears the delay, then loses the room for seven seconds. The bike keeps sending readings. Run for at least 12 seconds to see the return.
+
+~~~json
+[
+  { "rider": "steady" },
+  {
+    "rider": "intervals",
+    "network": [
+      { "at": 1, "latencyMs": 600 },
+      { "at": 2 },
+      { "at": 3, "offline": true },
+      { "at": 10 }
+    ]
+  }
+]
+~~~
+
+Each entry replaces the previous network settings. The simulator rounds latency up to the next 50 ms tick. Old snapshots can arrive after newer ones. `lateSnapshots` counts them. `offlineTicks` counts ticks without a connection. To interrupt sensor readings instead, set `disconnected` in the effort trace.
+
+Call `world.frame(dt)` with elapsed seconds. The SDK stops carrying a teammate’s last effort and motion after four seconds and sets `mate.here` to false after six. Keep the route playable alone. Check `mate.here && mate.moving && !mate.done` before crediting help.
+
+Use `party.share` for the latest state, like which lamp is lit. Use `party.act` for an event, like rescuing a boat. On reconnect, the simulator delivers missed actions in order before it resolves queued claims. The report counts them under `replayed`. A test fails if a rider accumulates more than 64 pending or 256 missed actions. The delay setting affects snapshots only. Test actual network timing separately.
+
 ## Check a returning rider
 
 Star Trail adds a star every three seconds of pedaling. End a ride early and the stars you earned should still be there tomorrow.

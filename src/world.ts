@@ -243,6 +243,7 @@ export function connect(opts: ConnectOptions): Promise<ArcadyWorld> {
     let saveStatus: SaveStatus | undefined;
     let started = false;
     let lastHostTs = 0;
+    let lastPartyAction = -1;
     let drawn = 0;
     let drawnSince = performance.now();
     let lastSurgeAt = -SURGE_GAP_SECONDS;
@@ -742,6 +743,7 @@ export function connect(opts: ConnectOptions): Promise<ArcadyWorld> {
           else race = null;
           if (next.rival) rival ? rival.reset(next.rival) : (rival = createPaceClock(next.rival));
           else rival = null;
+          lastPartyAction = -1;
           if (next.party)
             party
               ? party.reset(next.party)
@@ -789,6 +791,9 @@ export function connect(opts: ConnectOptions): Promise<ArcadyWorld> {
       }
 
       if (m.type === 'partyActed') {
+        // The host delivers an ordered log and may replay its tail on reconnect.
+        if (m.n <= lastPartyAction) return;
+        lastPartyAction = m.n;
         let data: unknown = null;
         try {
           data = JSON.parse(m.data);
