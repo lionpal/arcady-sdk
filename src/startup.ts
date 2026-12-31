@@ -6,7 +6,11 @@ export async function checkStartup(input: {
   build?: Blob;
   timeout?: number;
   memory?: { rides: number; kept?: string; resume?: { saved: string; seconds: number; meters: number; score: number; progress: number | null } };
-  ride?: { failAsset?: string; seconds: number; rider: string; layout: 'phone' | 'tablet' };
+  ride?: {
+    interactive?: boolean;
+    trace?: { at: number; effort: number; paused?: boolean; disconnected?: boolean }[];
+    fps?: number;
+    failAsset?: string; seconds: number; rider: string; layout: 'phone' | 'tablet' };
 }) {
   const build = input.build ?? document.querySelector('input')!.files![0]!;
   const files = new Map(input.files);
@@ -20,7 +24,7 @@ export async function checkStartup(input: {
   const ride = input.ride;
   const memory = input.memory ?? { rides: 0 };
   const { resume, ...durable } = memory;
-  const report = { memory, resumed: !!resume, elapsed: 0, assets: 0, progress: null as number | null, saves: 0, finished: false, score: null as number | null };
+  const report = { memory, checkpoints: 0, readings: 0, pauses: 0, finishes: 0, resumed: !!resume, elapsed: 0, assets: 0, progress: null as number | null, saves: 0, finished: false, score: null as number | null };
   if (ride) {
     frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;pointer-events:none';
     Object.assign(window, { rideReport: report });
@@ -28,6 +32,8 @@ export async function checkStartup(input: {
   frame.src = 'https://slingshot.arcady.dev/worlds/player/v1/player.html?q=basic';
   return new Promise<typeof report>((resolve, reject) => {
     let loaded = false, initialized = false, ready = false, stopped = false, responded = false;
+    let paused = false, traceIndex = 0;
+    const controls = ride?.interactive ? document.querySelector<HTMLInputElement>('#effort') : null;
     let started = 0, distance = resume?.meters ?? 0, movingSeconds = resume?.seconds ?? 0;
     const assets = new Set<string>();
     let meters = 0, tick = 0, pending = 0, timer = 0;
@@ -44,20 +50,30 @@ export async function checkStartup(input: {
       else resolve(report);
     }
     function send(type: string, data: object, transfer: Transferable[] = []) {
-      frame.contentWindow?.postMessage({ v: 1, from: 'host', hostTs: performance.now(), type, ...data }, '*', transfer);
+      frame.contentWindow?.postMessage({ v: 1, from: 'host', hostTs: ride && !controls ? report.elapsed * 1000 : performance.now(), type, ...data }, '*', transfer);
     }
     function pedal() {
-      const now = ride ? (performance.now() - started) / 1000 : ++tick / 20;
+      const now = controls ? (performance.now() - started) / 1000 : ++tick / 20;
       const dt = now - report.elapsed;
       report.elapsed = now;
       const phase = now % 12;
-      const effort = !ride ? (tick < 6 ? 0.6 : 1.1)
+      const trace = ride?.trace;
+      while (trace && traceIndex + 1 < trace.length && trace[traceIndex + 1]!.at <= now) traceIndex++;
+      const sample = trace?.[traceIndex];
+      const pause = controls ? controls.disabled : sample?.paused ?? false;
+      if (paused !== pause) {
+        paused = pause;
+        if (paused) report.pauses++;
+        send('pause', { paused });
+      }
+      const effort = controls ? Number(controls.value) / 100 : sample ? sample.effort : !ride ? (tick < 6 ? 0.6 : 1.1)
         : ride.rider === 'idle' ? 0
         : ride.rider === 'beginner' ? 0.45
         : ride.rider === 'intervals' ? (phase < 4 ? 1.15 : 0.55)
         : ride.rider === 'stop' && phase >= 2 && phase < 5 ? 0 : 0.75;
       // During a dropout the browser keeps rendering with its last reading.
-      if (ride?.rider !== 'dropout' || phase < 2 || phase >= 5) {
+      if (!pause && !(sample ? sample.disconnected : ride?.rider === 'dropout' && phase >= 2 && phase < 5)) {
+        report.readings++;
         const watts = effort * 200, rpm = effort ? 80 : 0;
         const speed = ride ? effort * 10 : 8;
         send('body', { body: {
@@ -70,6 +86,7 @@ export async function checkStartup(input: {
         if (meters) send('race', { seconds: movingSeconds, fraction: Math.min(1, distance / meters),
           rate: speed / meters, done: distance >= meters });
       }
+      if (ride?.fps) send('preview-frame', { now: now * 1000 });
       if (ride ? now >= ride.seconds : tick === 12) {
         clearInterval(timer);
         send('ping', { seq: 12 });
@@ -161,27 +178,34 @@ export async function checkStartup(input: {
         }
         timer = window.setInterval(pedal, 50);
       } else if (ride && ready && m.type === 'finish') {
+        if (++report.finishes > 1) return end('Game sent finish more than once.');
         report.finished = true;
+        clearInterval(timer);
         if ((m.result?.outcome ?? 'completed') === 'completed') {
           delete memory.resume;
           memory.rides++;
         }
         if (Number.isFinite(m.result?.score)) report.score = m.result.score;
-        end();
+        window.setTimeout(() => end(), 100);
+      } else if (ride && ready && m.type === 'hud' && Number.isFinite(m.hud?.score)) {
+        report.score = m.hud.score;
       } else if (ride && ready && m.type === 'progress' && Number.isFinite(m.fraction)) {
         report.progress = m.fraction;
-      } else if (ride && initialized && m.type === 'save') {
+      } else if (ride && initialized && !report.finished && m.type === 'save') {
         if (typeof m.saved !== 'string' || m.saved.length > 4000) return end('Invalid checkpoint size.');
         try { JSON.parse(m.saved); } catch { return end('Invalid checkpoint JSON.'); }
+        report.checkpoints++;
+        send('saveStatus', { status: 'local' });
         memory.resume = { saved: m.saved, seconds: movingSeconds, meters: distance, score: report.score ?? 0, progress: report.progress };
       } else if (ride && initialized && m.type === 'remember') {
         if (typeof m.kept !== 'string' || m.kept.length > 4000) return end('Invalid memory size.');
         try { JSON.parse(m.kept); } catch { return end('Invalid memory JSON.'); }
         memory.kept = m.kept;
         report.saves++;
+        send('saveStatus', { status: 'local' });
       } else if (m.type === 'pong' && (ride ? report.elapsed >= ride.seconds : tick === 12) && m.seq === 12) {
         responded = true;
-        if (!pending) end();
+        if (!pending && !report.finished) end();
       }
     }
     window.addEventListener('message', receive);

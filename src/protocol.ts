@@ -533,6 +533,10 @@ export type SessionV1 = z.infer<typeof SessionV1>;
 // ── Host → World (V1) ────────────────────────────────────────────────────────
 export const HostToWorldV1 = z.discriminatedUnion('type', [
   z.object({
+    v, from: z.literal('host'), type: z.literal('saveStatus'),
+    status: z.enum(['pending', 'saved', 'conflict', 'full', 'failed', 'local']),
+  }),
+  z.object({
     v,
     from: z.literal('host'),
     type: z.literal('init'),

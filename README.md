@@ -22,7 +22,9 @@ npm test
 npm run test:finish
 ~~~
 
-Edit `main.ts`. Keep `npm run watch` open while you run `npm run build` in a second terminal. Each rebuilt ZIP starts a fresh ride and writes a screenshot. The watcher finishes the current test before starting the newest build.
+Run `npm run play` to open the local player. Move the effort slider, pause, or watch the test rider's save change. Edit `main.ts` and run `npm run build` in another terminal. The game reloads at its last checkpoint. **Ride again** starts at the beginning with earned progress. **Reset test rider** clears both. The window never signs in and closing it discards the rider.
+
+For screenshots on every rebuild, keep `npm run watch` open while you run `npm run build` in a second terminal. Each rebuilt ZIP starts a fresh ride and writes a screenshot. The watcher finishes the current test before starting the newest build.
 
 For an existing game, run these from the folder containing `world.zip`. You can also pass a bundled JavaScript file in its place.
 
@@ -31,6 +33,26 @@ npx arcady-test world.zip --rider stop --seconds 8 --at 1,4,7
 npx arcady-test world.zip --layout tablet --rider intervals --seconds 20 --at 3,10
 npx arcady-test world.zip --seconds 900 --require-finish
 ~~~
+
+For a repeatable test, save this as `ride.json`. Times are seconds. Effort is a fraction of the rider's calibrated reference.
+
+~~~json
+[
+  { "at": 0, "effort": 0.5 },
+  { "at": 3, "effort": 1.1 },
+  { "at": 5, "effort": 0.5, "paused": true },
+  { "at": 7, "effort": 0.5 },
+  { "at": 9, "effort": 0, "disconnected": true },
+  { "at": 11, "effort": 0.6 }
+]
+~~~
+
+~~~sh
+npx arcady-test world.zip --seconds 15 --trace ride.json --fps 10
+npx arcady-test world.zip --seconds 15 --trace ride.json --fps 60
+~~~
+
+Compare the score, checkpoints and finish count. Both runs deliver the same 20 Hz readings. Zero effort sends a stopped sample. Disconnecting withholds samples. The frame setting schedules animation callbacks between readings. It doesn't benchmark a GPU or change the game's wall clock.
 
 Each run prints one JSON line with elapsed seconds, distinct assets requested, the last progress fraction, memory write count, finish status, score and PNG paths. Times start at `world.ready()` and run in real time. A short preview can pass without finishing. Add `--require-finish` to fail if the game never calls `world.finish()`. A crash or missing asset fails either way.
 
@@ -133,6 +155,46 @@ npx arcady-test world.zip --fail-asset forest.glb
 ~~~
 
 A revisit restores the latest checkpoint if the first visit ended early. Check `resumed` in the second report. With `--from`, the first visit uses the old build and the second receives only durable memory. Use a disposable fixture for migration tests. A failed asset reaches the game's normal error handler.
+
+## Take a companion into another game
+
+~~~sh
+npx --package @arcady/sdk arcady-create lantern-bay bay
+npx --package @arcady/sdk arcady-create star-ferry ferry
+~~~
+
+Run `npm install` and `npm run build` in each folder. From the parent folder, run both games with one disposable rider.
+
+~~~sh
+npx --package @arcady/sdk arcady-test star-ferry/world.zip --from lantern-bay/world.zip --seconds 10 --at 2,9
+~~~
+
+Pedal gently for eight seconds to bring Pip home to the pier. A push to 90% on the way takes Pip to the cove instead. In Star Ferry the lights point toward the shore you picked. In the dashboard, upload both games and link them to the same namespace. Each game keeps its own interrupted ride.
+
+To try an older save, put this in `kit.json` and run `npx arcady-test world.zip --play --fixture kit.json` inside Lantern Bay.
+
+~~~json
+{
+  "arcadyRecords": 1,
+  "next": 2,
+  "entries": {
+    "bay.companion": { "revision": 1, "value": { "version": 1, "name": "Kit" } }
+  }
+}
+~~~
+
+Watch Kit acquire a shore when the game opens. Change the version to 3 and try again. This build leaves the newer record alone.
+
+### Did the save reach the account?
+
+~~~js
+world.on('saveStatus', ({ status }) => {
+  if (status === 'saved') showHint('Saved')
+  if (status === 'conflict') showHint('Reopen to load your latest ride')
+})
+~~~
+
+The event describes the whole write queue. `pending` means a write is waiting, `saved` means the server confirmed the last queued change. `full` means the account is out of storage and `failed` means delivery is uncertain. The simulator reports `local`. Read `world.memory.status` for the latest signal. It stays undefined until a host sends one. Never award a second copy of a reward on retry.
 
 ## Run Slingshot in the web simulator
 

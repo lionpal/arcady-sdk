@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { openAsBlob, watchFile } from 'node:fs';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { prepareUpload, maxUpload } from '../dist/archive.js';
 import { simulateRide, simulateRevisit } from './testing.mjs';
@@ -15,6 +15,9 @@ async function readBuild(path) {
 
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+    fixture: { type: 'string' },
+    play: { type: 'boolean' },
+    fps: { type: 'string' }, trace: { type: 'string' },
     from: { type: 'string' }, 'fail-asset': { type: 'string' },
     seconds: { type: 'string' }, rider: { type: 'string' }, layout: { type: 'string' },
     revisit: { type: 'boolean' }, at: { type: 'string' }, watch: { type: 'boolean' }, 'require-finish': { type: 'boolean' },
@@ -23,9 +26,17 @@ async function main() {
   if (positionals.length > 1 || !/\.(zip|m?js)$/i.test(path)) throw Error('Pass one world.zip or bundled JS file.');
   const options = {
     seconds: Number(values.seconds ?? 10), rider: values.rider, layout: values.layout,
+    fixture: values.fixture ? (await readFile(values.fixture, 'utf8')).trim() : undefined,
+    fps: values.fps ? Number(values.fps) : undefined,
+    trace: values.trace ? JSON.parse(await readFile(values.trace, 'utf8')) : undefined,
     failAsset: values['fail-asset'],
     captureAt: values.at?.split(',').map(Number),
   };
+
+  if (values.play) {
+    const { play } = await import('./play.mjs');
+    return play(path, readBuild, undefined, options.fixture);
+  }
 
   let running = false, changed = false;
   async function test() {

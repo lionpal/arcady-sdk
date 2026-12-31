@@ -44,7 +44,11 @@ const HOLD_GRACE_SECONDS = 2;
 const SURGE_JUMP = 0.25;
 const SURGE_GAP_SECONDS = 4;
 
+export type SaveStatus = Extract<HostToWorldV1, { type: 'saveStatus' }>['status'];
+
 export interface WorldEvents {
+  /** Status of the host's write queue. Older players don't send receipts. */
+  saveStatus: { status: SaveStatus };
   /** Each host sample before render smoothing. hostTs is monotonic milliseconds within a session. */
   reading: { body: Readonly<Body>; hostTs: number };
   surge: { effort: number };
@@ -135,7 +139,7 @@ export interface ArcadyWorld extends Actions {
   readonly choices: ChoicesPlugin;
   readonly audio: () => WorldAudio;
   readonly saved: unknown;
-  readonly memory: { readonly rides: number; readonly kept: unknown; keep(value: unknown): void };
+  readonly memory: { readonly status: SaveStatus | undefined; readonly rides: number; readonly kept: unknown; keep(value: unknown): void };
   readonly lastHostTs: number;
   readonly paused: boolean;
   on<K extends keyof WorldEvents>(type: K, fn: (detail: WorldEvents[K]) => void): () => void;
@@ -236,6 +240,7 @@ export function connect(opts: ConnectOptions): Promise<ArcadyWorld> {
 
     let clock = 0;
     let paused = false;
+    let saveStatus: SaveStatus | undefined;
     let started = false;
     let lastHostTs = 0;
     let drawn = 0;
@@ -472,6 +477,12 @@ export function connect(opts: ConnectOptions): Promise<ArcadyWorld> {
       if (!parsed.success) return;
       const m = parsed.data;
 
+      if (m.type === 'saveStatus') {
+        saveStatus = m.status;
+        emit('saveStatus', { status: m.status });
+        return;
+      }
+
       if (m.type === 'ping') {
         lastHostTs = m.hostTs;
         send({ type: 'pong', seq: m.seq, hostTs: m.hostTs, worldTs: performance.now() });
@@ -623,6 +634,7 @@ export function connect(opts: ConnectOptions): Promise<ArcadyWorld> {
             }
           },
           memory: {
+            get status() { return saveStatus; },
             get rides() {
               return session.memory?.rides ?? 0;
             },

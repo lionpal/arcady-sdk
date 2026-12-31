@@ -171,3 +171,108 @@ test('injected asset outage reaches game fallback', async () => {
   const result = await simulateRide(await prepareUpload(await zip.close()), {seconds:2,failAsset:'boat.bin'});
   assert.equal(result.score, 2);
 });
+
+test('one sensor trace has identical scores across frame schedules', async () => {
+  const build = await game(`
+    let frames = 0, readings = 0;
+    function draw() { frames++; requestAnimationFrame(draw); }
+    requestAnimationFrame(draw);
+    world.on('reading', () => {
+      readings++;
+      world.hud({score: readings});
+      world.progress(frames / 100);
+    });
+    world.ready();`);
+  const trace = [{at:0, effort:0.6}, {at:0.25, effort:1, paused:true},
+    {at:0.45, effort:0}, {at:0.65, effort:0, disconnected:true}, {at:0.85, effort:1}];
+  for (const fps of [10, 30, 60]) {
+    const report = await simulateRide(build, { seconds:1, trace, fps });
+    assert.equal(report.readings, 12);
+    assert.equal(report.score, 12);
+    assert.equal(report.pauses, 1);
+    assert.equal(report.progress, Math.round(0.95 * fps) / 100);
+  }
+  await assert.rejects(simulateRide(build, {trace:trace.slice(1)}), /zero/);
+});
+
+test('local preview survives rebuild, replay and disposable rider reset', async () => {
+  const { play } = await import('../bin/play.mjs');
+  const { launch } = await import('../bin/verify.mjs');
+  const { mkdtemp, rm, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const folder = await mkdtemp(join(tmpdir(), 'arcady-reload-'));
+  const path = join(folder, 'world.js');
+  const browser = await launch();
+  const build = await game(`
+    world.on('reading', ({body}) => {
+      if (body.effort > 1) { world.memory.keep({ earned: true }); world.save({ mile: 8 }); }
+    });
+    world.ready();`);
+  await writeFile(path, 'v1');
+  const page = await browser.newPage({serviceWorkers: 'block'});
+  const running = play(path, async () => build, page);
+  try {
+    page.setDefaultTimeout(10000);
+    await page.waitForFunction(() => window.rideReport?.readings > 1);
+    await page.locator('#effort').fill('110');
+    await page.waitForFunction(() => window.rideReport?.checkpoints > 0);
+    await page.locator('#pause').click();
+    await page.waitForFunction(() => window.rideReport?.pauses === 1);
+    await page.locator('#pause').click();
+    await page.locator('#effort').fill('60');
+    await writeFile(path, 'v2 rebuild');
+    await page.waitForFunction(() => window.rideReport?.resumed);
+    await page.locator('#save').filter({hasText:'mile'}).waitFor();
+    await page.getByText('Ride again').click();
+    await page.waitForFunction(() => window.rideReport?.resumed === false && window.rideReport.memory.kept);
+    await page.getByText('Reset test rider').click();
+    await page.waitForFunction(() => window.rideReport?.readings > 1 && !window.rideReport.memory.kept);
+  } finally {
+    await browser.close();
+    await running;
+    await rm(folder, {recursive:true, force:true});
+  }
+});
+
+test('simulator receipts are local and repeat finishes are reported', async () => {
+  const result = await simulateRide(await game(`
+    world.on('saveStatus', ({status}) => {
+      if (status !== 'local' || world.memory.status !== status) throw Error('unexpected receipt');
+      world.finish({score: 1});
+    });
+    world.ready();
+    world.memory.keep({ test: true });`), {seconds: 1});
+  assert.equal(result.finishes, 1);
+  await assert.rejects(simulateRide(await game(`
+    world.ready();
+    world.finish({score: 1});
+    parent.postMessage({v:1, from:'world', type:'finish'}, '*');`), {seconds:1}), /more than once/);
+});
+
+test('Lantern Bay rescues a companion who appears in Star Ferry without copying its checkpoint', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile('bin/starter/bay.ts', 'utf8');
+  async function pack(ferry) {
+    const result = await build({
+      stdin: {contents: source.replace('const ferry = false;', 'const ferry = ' + ferry + ';')
+        .replace("id: 'bay'", "id: '" + (ferry ? 'ferry' : 'bay') + "'"), resolveDir:process.cwd(), loader:'ts'},
+      bundle: true, format:'esm', write:false,
+    });
+    return new Blob([result.outputFiles[0].contents]);
+  }
+  const [bay, ferry] = await simulateRevisit(await pack(true), {seconds:9, rider:'beginner'}, await pack(false));
+  assert.equal(bay.saves, 1);
+  assert.ok(bay.checkpoints >= 8);
+  assert.equal(ferry.resumed, false);
+  assert.equal(ferry.restored, true);
+  assert.equal(ferry.score, 1);
+  assert.equal(ferry.saves, 0);
+  for (const version of [1, 3]) {
+    const fixture = JSON.stringify({ arcadyRecords:1, next:2, entries:{
+      'bay.companion': {revision:1, value:{version, name:'Kit'}},
+    }});
+    const upgraded = await simulateRide(await pack(false), {seconds:1, fixture});
+    assert.equal(upgraded.saves, version === 1 ? 1 : 0);
+  }
+});

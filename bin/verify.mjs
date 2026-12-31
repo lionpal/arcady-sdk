@@ -22,12 +22,42 @@ channel.port1.onmessage = async ({data}) => {
 parent.postMessage({type:'module-port'}, '*', [channel.port2]);
 </script>`;
 
-async function launch() {
+// The host advances one 50 ms sensor tick at a time. Run exactly the
+// requested number of animation callbacks between ticks, even on a slow GPU.
+function frames(fps) {
+  const callbacks = new Map();
+  let id = 0, frame = 0;
+  window.requestAnimationFrame = fn => { callbacks.set(++id, fn); return id; };
+  window.cancelAnimationFrame = key => callbacks.delete(key);
+  addEventListener('message', event => {
+    if (event.source !== parent || event.data?.type !== 'preview-frame') return;
+    event.stopImmediatePropagation();
+    const count = Math.round(event.data.now * fps / 1000);
+    while (frame < count) {
+      const at = ++frame * 1000 / fps;
+      for (const [key, fn] of [...callbacks]) if (callbacks.delete(key)) fn(at);
+    }
+  });
+}
+
+export async function sandbox(page, fps) {
+  await page.context().route('**/*', route => {
+    if (route.request().url() !== 'https://slingshot.arcady.dev/worlds/player/v1/player.html?q=basic')
+      return route.abort();
+    return route.fulfill({
+      contentType: 'text/html',
+      headers: { 'Content-Security-Policy': "default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; font-src data:; style-src 'unsafe-inline'; img-src data: blob:; media-src blob:; connect-src blob: data:" },
+      body: fps ? player.replace('<script>', '<script>(' + frames.toString() + ')(' + fps + ');') : player,
+    });
+  });
+}
+
+export async function launch(headless = true) {
   for (const channel of ['chrome', 'msedge', undefined]) {
     try {
       const env = { ...process.env };
       delete env.ARCADY_TOKEN;
-      return await chromium.launch({ channel, chromiumSandbox: true, env, headless: true });
+      return await chromium.launch({ channel, chromiumSandbox: true, env, headless });
     } catch { /* Try the next local browser. */ }
   }
   throw Error('Could not launch a sandboxed browser. Install Chrome or Edge, or run npx playwright-core install chromium and use a non-root account.');
@@ -48,15 +78,7 @@ export async function run(build, timeout, ride, memory) {
     await pipeline(build.stream(), createWriteStream(path, { mode: 0o600 }));
     const viewport = ride?.layout === 'tablet' ? { width: 1024, height: 768 } : { width: 390, height: 760 };
     const page = await browser.newPage({ serviceWorkers: 'block', viewport });
-    await page.context().route('**/*', route => {
-      if (route.request().url() !== 'https://slingshot.arcady.dev/worlds/player/v1/player.html?q=basic')
-        return route.abort();
-      return route.fulfill({
-        contentType: 'text/html',
-        headers: { 'Content-Security-Policy': "default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; font-src data:; style-src 'unsafe-inline'; img-src data: blob:; media-src blob:; connect-src blob: data:" },
-        body: player,
-      });
-    });
+    await sandbox(page, ride?.fps);
     await page.setContent('<input hidden type="file">');
     await page.setInputFiles('input', path);
     const images = [];

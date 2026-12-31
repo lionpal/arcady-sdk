@@ -78,6 +78,7 @@ export {
   type HoldsPlugin,
   type MomentSpec,
   type WorldEvents,
+  type SaveStatus,
 } from './world.js';
 export {
   createWebWorldHost,
