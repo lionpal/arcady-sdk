@@ -135,3 +135,39 @@ for (const complete of [true, false]) {
     assert.equal('memory' in second, false);
   });
 }
+
+test('an interrupted visit resumes once and keeps the earned reward', async () => {
+  const build = await game(`
+    world.ready();
+    if (world.saved === null) {
+      world.memory.keep({reward: 1});
+      world.progress(0.5);
+      world.save({scene: 'crossing'});
+    } else {
+      if (world.session.resume.progress !== 0.5 || world.saved.scene !== 'crossing') throw Error('checkpoint lost');
+      world.finish({score: world.memory.kept.reward, ranked: false});
+    }
+  `);
+  const [first, second] = await simulateRevisit(build, {seconds: 1});
+  assert.equal(first.finished, false);
+  assert.equal(second.resumed, true);
+  assert.equal(second.score, 1);
+  assert.equal(second.completedRides, 1);
+});
+
+test('upgrade carries durable data without resuming old code', async () => {
+  const old = await game("world.ready(); world.memory.keep({level:3}); world.save({enemy:1});");
+  const next = await game("world.ready(); if (world.saved !== null) throw Error('wrong build'); world.finish({score:world.memory.kept.level});");
+  const [, visit] = await simulateRevisit(next, {seconds:1}, old);
+  assert.equal(visit.resumed, false);
+  assert.equal(visit.score, 3);
+});
+
+test('injected asset outage reaches game fallback', async () => {
+  const code = await game("world.ready(); try { await world.assets.bytes('boat.bin') } catch { world.finish({score:2}) }");
+  const zip = new ZipWriter(new BlobWriter(), {useWebWorkers:false});
+  await zip.add('world.js', new TextReader(await code.text()));
+  await zip.add('boat.bin', new TextReader('model'));
+  const result = await simulateRide(await prepareUpload(await zip.close()), {seconds:2,failAsset:'boat.bin'});
+  assert.equal(result.score, 2);
+});

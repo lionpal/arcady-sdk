@@ -405,6 +405,7 @@ export type FinishStat = z.infer<typeof FinishStat>;
  * `still: true` once `closingSeconds` has elapsed so the GPU stops burning battery behind the card.
  */
 export const RoundResult = z.object({
+  ranked: z.boolean().optional(),
   outcome: z.enum(['completed', 'left']),
   score: z.number().min(0),
   possible: z.number().min(0),

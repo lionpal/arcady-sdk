@@ -62,6 +62,78 @@ For your own build, run `npx arcady-test world.zip --seconds 5 --revisit --at 1,
 
 In Node, import `simulateRevisit` from `@arcady/sdk/testing` and pass it a bundled JS Blob or the result of `prepareUpload(zip)` from `@arcady/sdk/archive`. The two reports include PNG bytes in `images`. Each test starts fresh. Use a signed-in ride to check actual account sync.
 
+## Keep a campaign and take a side trip
+
+Use `world.save(state)` to bookmark the current build. Read `world.saved` before drawing the first frame. Hosts with checkpoint support also give you `world.session.resume` with elapsed seconds, progress and score. A completed ride clears the checkpoint. In My Worlds checkpoints expire after seven days, and a rider keeps at most 32 across builds. Always handle a fresh start, including on older hosts.
+
+For a game with several activities, choose `records` as your save format from the start. It uses the same 4,000-character budget as `world.memory.keep`, including metadata. Migrate any existing save first. Mixing both formats can replace the entire document.
+
+~~~ts
+import { activity, records } from '@arcady/sdk';
+
+const journal = records(world.memory);
+const fishing = activity(world.memory, 'lake', 7);
+const coins = journal.load('coins');
+
+// Save the trip separately from the campaign.
+fishing.checkpoint({ dock: 2 });
+
+// At the end of the trip, clear the bookmark and pay the rider together.
+const accepted = fishing.complete([{
+  key: 'coins',
+  revision: coins.revision,
+  value: Number(coins.value ?? 0) + 5,
+}]);
+if (accepted) world.finish({ score: 0, ranked: false });
+~~~
+
+Load `fishing.saved` on return. An activity expires seven days after its last write by default. For ordinary records add `days` (1–30) to make a value temporary, or omit it for durable progress. Expired values disappear on read and are pruned on the next commit. Write `undefined` to remove a record. Keep up to 32 keys, with up to 16 changes per commit.
+
+`journal.commit(changes)` checks the revisions of all the local records you touched. A false result means another action already changed one. Re-read before deciding what to do. A true result stages one snapshot. The host checks its revision against the account separately. Two devices cannot automatically merge changes. Keep reward IDs in durable data and check them before paying for a repeated event.
+
+## Tie a mechanic to pedaling
+
+~~~ts
+import { charge, simulate, timeline } from '@arcady/sdk';
+
+const gate = charge(0.75, 8, 1);
+const scene = timeline([[1, ringBell], [3, raiseGate]]);
+const stop = simulate(world, (effort, dt) => {
+  if (gate.step(effort, dt)) openLock();
+});
+~~~
+
+Pedal at 75% effort for eight seconds. A miss of up to one second holds the charge. A longer miss resets it. `simulate` processes timestamped readings in 20 ms steps and caps the last reading at 250 ms across a gap. Call `stop()` to unsubscribe early. Start it again on replay.
+
+Call `scene.advance(elapsedSeconds)` from your game clock. Save `scene.cursor` with that clock and pass the cursor as the second argument to `timeline` on resume. Keep cue ordering stable. Award progress separately from visual effects so replaying an animation cannot pay twice.
+
+## Stream a branching route
+
+~~~ts
+import { regions } from '@arcady/sdk';
+
+const map = regions({
+  limit: 3,
+  load: (id, signal) => world.assets.bytes(id + '.glb', signal),
+  release: id => removeScene(id),
+  error: id => showFallback(id),
+});
+map.update(['harbor', 'forest', 'pass']);
+world.onTeardown(map.clear);
+~~~
+
+Put the rider’s location first and the likely exits next. Call `map.update` at each fork. Read `map.get('forest')` when drawing, handle missing data and call `map.retry('forest')` to retry a failure. Dispose of textures and meshes in your release callback.
+
+## Reproduce an interruption or a missing file
+
+~~~sh
+npx arcady-test world.zip --seconds 10 --revisit
+npx arcady-test world.zip --seconds 10 --from previous.zip
+npx arcady-test world.zip --fail-asset forest.glb
+~~~
+
+A revisit restores the latest checkpoint if the first visit ended early. Check `resumed` in the second report. With `--from`, the first visit uses the old build and the second receives only durable memory. Use a disposable fixture for migration tests. A failed asset reaches the game's normal error handler.
+
 ## Run Slingshot in the web simulator
 
 You can do this on a laptop without a bike. The simulator is built into [My Worlds](https://arcady.app/my-worlds). There's no local server to start. 250 MB free for everyone.

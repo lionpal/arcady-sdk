@@ -6,8 +6,16 @@ import { join } from 'node:path';
 import { prepareUpload, maxUpload } from '../dist/archive.js';
 import { simulateRide, simulateRevisit } from './testing.mjs';
 
+async function readBuild(path) {
+  if (!/\.(zip|m?js)$/i.test(path)) throw Error('Expected world.zip or bundled JS.');
+  const file = await openAsBlob(path);
+  if (!file.size || file.size > maxUpload) throw Error('Expected a nonempty build up to 1 GB.');
+  return /\.zip$/i.test(path) ? prepareUpload(file) : file;
+}
+
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+    from: { type: 'string' }, 'fail-asset': { type: 'string' },
     seconds: { type: 'string' }, rider: { type: 'string' }, layout: { type: 'string' },
     revisit: { type: 'boolean' }, at: { type: 'string' }, watch: { type: 'boolean' }, 'require-finish': { type: 'boolean' },
   } });
@@ -15,6 +23,7 @@ async function main() {
   if (positionals.length > 1 || !/\.(zip|m?js)$/i.test(path)) throw Error('Pass one world.zip or bundled JS file.');
   const options = {
     seconds: Number(values.seconds ?? 10), rider: values.rider, layout: values.layout,
+    failAsset: values['fail-asset'],
     captureAt: values.at?.split(',').map(Number),
   };
 
@@ -23,10 +32,9 @@ async function main() {
     if (running) { changed = true; return; }
     running = true;
     try {
-      const file = await openAsBlob(path);
-      if (!file.size || file.size > maxUpload) throw Error('Expected a nonempty build up to 1 GB.');
-      const build = /\.zip$/i.test(path) ? await prepareUpload(file) : file;
-      const visits = values.revisit ? await simulateRevisit(build, options) : [await simulateRide(build, options)];
+      const build = await readBuild(path);
+      const previous = values.from ? await readBuild(values.from) : undefined;
+      const visits = values.revisit || previous ? await simulateRevisit(build, options, previous) : [await simulateRide(build, options)];
       const reports = [];
       for (const { images, ...report } of visits) {
         const captures = [];
@@ -41,7 +49,7 @@ async function main() {
         reports.push({ ...report, captures });
       }
       const ok = !values['require-finish'] || reports.every(r => r.finished);
-      const result = values.revisit ? { visits: reports } : reports[0];
+      const result = values.revisit || previous ? { visits: reports } : reports[0];
       console.log(JSON.stringify({ ok, ...result, error: ok ? undefined : 'No world.finish() before timeout.' }));
       process.exitCode = ok ? 0 : 1;
     } catch (error) {

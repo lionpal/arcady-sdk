@@ -117,3 +117,7 @@ export type { Actions, ChooseOptions, RideOptions, RideProgress, SprintOptions }
 export type { FinishOptions } from './world.js';
 
 export type { Assets } from './assets.js';
+
+export { activity, records, type RecordChange } from './progress.js';
+export { simulation, simulate, timeline, charge } from './simulation.js';
+export { regions } from './regions.js';
