@@ -280,9 +280,9 @@ export function createPartyChoice(
       return;
     }
     const target = roomPick();
-    if (target !== null && target !== lastFollowed) {
+    if (target !== lastFollowed) {
       lastFollowed = target;
-      base.preview(target);
+      base.preview(target ?? base.defaultIndex);
     }
   }
 

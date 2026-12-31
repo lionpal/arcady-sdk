@@ -315,6 +315,14 @@ describe('@arcady/sdk end-to-end host <-> world plugins', () => {
     );
     c.open();
     expect(openChoiceId).toContain('fork-');
+    expect(c.state.selected).toBe(2);
+    host.sendParty({ seconds: 18, meters: 600, rate: 10, beats: [{
+      id: 'mate-2', here: false, moving: false, meters: 520, rate: 0, effort: 0, cadenceRpm: 0,
+      score: 120, seconds: null, done: false, progress: 0.052,
+      shared: JSON.stringify(withSharedChoice({}, { k: 'fork', i: 2, t: true })),
+    }] });
+    c.step(0.1);
+    expect(c.state.selected).toBe(c.defaultIndex);
     host.sendChoiceSelect(openChoiceId, 1);
     let settled: number | null = null;
     for (let i = 0; i < 90 && settled === null; i++) settled = c.step(0.1);
