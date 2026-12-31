@@ -34,3 +34,17 @@ export interface Visit extends RideReport {
 }
 
 export function simulateRevisit(build: Blob, options?: RideOptions, previousBuild?: Blob): Promise<[Visit, Visit]>;
+
+export interface PartyOptions extends Pick<RideOptions, 'seconds' | 'layout' | 'fps' | 'failAsset'> {
+  riders: (Pick<RideOptions, 'rider' | 'trace' | 'fixture'> & { ftp?: number })[];
+}
+
+export interface PartyReport extends Omit<RideReport, 'images'> {
+  id: string;
+  actions: number;
+  missed: number;
+  disconnects: number;
+  returns: number;
+}
+
+export function simulateParty(build: Blob, options: PartyOptions): Promise<PartyReport[]>;

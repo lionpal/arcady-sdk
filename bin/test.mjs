@@ -4,7 +4,7 @@ import { openAsBlob, watchFile } from 'node:fs';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { prepareUpload, maxUpload } from '../dist/archive.js';
-import { simulateRide, simulateRevisit } from './testing.mjs';
+import { simulateParty, simulateRide, simulateRevisit } from './testing.mjs';
 
 async function readBuild(path) {
   if (!/\.(zip|m?js)$/i.test(path)) throw Error('Expected world.zip or bundled JS.');
@@ -15,6 +15,7 @@ async function readBuild(path) {
 
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+    party: { type: 'string' },
     fixture: { type: 'string' },
     play: { type: 'boolean' },
     fps: { type: 'string' }, trace: { type: 'string' },
@@ -33,6 +34,8 @@ async function main() {
     captureAt: values.at?.split(',').map(Number),
   };
 
+  if (values.party !== undefined && ['play','rider','trace','fixture','revisit','from','at'].some(k => values[k] !== undefined))
+    throw Error('Use --party with --seconds, --fps, --layout, --fail-asset, --watch or --require-finish. Put rider settings in the party file.');
   if (values.play) {
     const { play } = await import('./play.mjs');
     return play(path, readBuild, undefined, options.fixture);
@@ -44,6 +47,16 @@ async function main() {
     running = true;
     try {
       const build = await readBuild(path);
+      if (values.party !== undefined) {
+        const riders = await simulateParty(build, {
+          riders: JSON.parse(await readFile(values.party, 'utf8')),
+          seconds: options.seconds, fps: options.fps, layout: options.layout, failAsset: options.failAsset,
+        });
+        const ok = !values['require-finish'] || riders.every(r => r.finished);
+        console.log(JSON.stringify({ ok, riders, error: ok ? undefined : 'Not every rider finished.' }));
+        process.exitCode = ok ? 0 : 1;
+        return;
+      }
       const previous = values.from ? await readBuild(values.from) : undefined;
       const visits = values.revisit || previous ? await simulateRevisit(build, options, previous) : [await simulateRide(build, options)];
       const reports = [];

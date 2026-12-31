@@ -1,3 +1,4 @@
+import { runParty } from './party.mjs';
 import { chromium } from 'playwright-core';
 import { createWriteStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -26,15 +27,26 @@ parent.postMessage({type:'module-port'}, '*', [channel.port2]);
 // requested number of animation callbacks between ticks, even on a slow GPU.
 function frames(fps) {
   const callbacks = new Map();
-  let id = 0, frame = 0;
+  let id = 0, frame = 0, startup = 0;
   window.requestAnimationFrame = fn => { callbacks.set(++id, fn); return id; };
   window.cancelAnimationFrame = key => callbacks.delete(key);
   addEventListener('message', event => {
-    if (event.source !== parent || event.data?.type !== 'preview-frame') return;
+    if (event.source !== parent) return;
+    // Some renderers call ready only after presenting the first scene.
+    // Give them animation callbacks without advancing the ride clock.
+    if (event.data?.type === 'preview-startup') {
+      event.stopImmediatePropagation();
+      if (callbacks.size) {
+        startup += 1000 / fps;
+        for (const [key, fn] of [...callbacks]) if (callbacks.delete(key)) fn(startup);
+      }
+      return;
+    }
+    if (event.data?.type !== 'preview-frame') return;
     event.stopImmediatePropagation();
     const count = Math.round(event.data.now * fps / 1000);
     while (frame < count) {
-      const at = ++frame * 1000 / fps;
+      const at = startup + ++frame * 1000 / fps;
       for (const [key, fn] of [...callbacks]) if (callbacks.delete(key)) fn(at);
     }
   });
@@ -82,7 +94,10 @@ export async function run(build, timeout, ride, memory) {
     await page.setContent('<input hidden type="file">');
     await page.setInputFiles('input', path);
     const images = [];
-    const session = page.evaluate(checkStartup, { ...input, timeout, ride, memory }).catch(error => {
+    if (ride?.riders) {
+      await page.addScriptTag({ content: 'window.startSeat = ' + checkStartup.toString() });
+    }
+    const session = page.evaluate(ride?.riders ? runParty : checkStartup, { ...input, timeout, ride, memory }).catch(error => {
       // Module exceptions may contain untrusted strings. Only show one plain line.
       throw Error(error.message.split('\n')[0].replace(/^page.evaluate: Error: /, '').replace(/[\x00-\x1f\x7f-\x9f]/g, ''));
     });

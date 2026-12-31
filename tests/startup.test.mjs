@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { prepareUpload } from '../dist/archive.js';
-import { simulateRide, simulateRevisit } from '../bin/testing.mjs';
+import { simulateParty, simulateRide, simulateRevisit } from '../bin/testing.mjs';
 import { verify } from '../bin/verify.mjs';
 
 async function game(start, extra = {}) {
@@ -275,4 +275,88 @@ test('Lantern Bay rescues a companion who appears in Star Ferry without copying 
     const upgraded = await simulateRide(await pack(false), {seconds:1, fixture});
     assert.equal(upgraded.saves, version === 1 ? 1 : 0);
   }
+});
+
+test('party: separate saves, shared poses and one winner per claim', async () => {
+  const code = await game(`
+    const p = world.party;
+    const mate = p.mates[0];
+    p.share({ id: p.me.id });
+    p.pose(1, 0, 'help');
+    let won = false, missed = false;
+    world.on('partyActed', e => { won = e.sender === p.me.id });
+    world.on('partyMissed', e => { missed = e.by === mate.id });
+    world.ready();
+    p.act('rescue', {}, 'boat');
+    world.on('reading', ({body}) => {
+      if (body.watts !== (p.me.id === 'r1' ? 90 : 225)) throw Error('wrong FTP');
+      if (mate.shared?.id === mate.id && mate.doing === 'help' && (won || missed))
+        world.finish({score: world.memory.kept.points + (won ? 1 : 0)});
+    });`);
+  const reports = await simulateParty(code, { seconds: 2, riders: [
+    { ftp: 120, fixture: '{"points":10}' }, { ftp: 300, fixture: '{"points":20}' },
+  ] });
+  assert.deepEqual(reports.map(r => [r.score, r.actions, r.missed]), [[11, 1, 0], [20, 0, 1]]);
+});
+
+test('party: five riders can ease off, leave, return and finish independently', async () => {
+  const code = await game(`
+    const p = world.party;
+    let away = false, seen = false;
+    world.ready();
+    world.on('reading', () => {
+      const peer = p.mates.find(m => m.id === 'r5');
+      if (!peer) return;
+      if (peer.rawEffort > 1) seen = true;
+      if (seen && !peer.here && !peer.moving && !peer.rawEffort) away = true;
+      if (away && peer.here && peer.rawEffort === 0.4) world.finish({ score: p.mates.length });
+    });`);
+  const reports = await simulateParty(code, { seconds: 2, riders: [
+    { rider: 'steady' }, { rider: 'intervals' }, { rider: 'beginner' }, { rider: 'idle' },
+    { trace: [{ at: 0, effort: 1.1 }, { at: 0.5, effort: 1.1, disconnected: true }, { at: 1, effort: 0.4 }] },
+  ] });
+  assert.deepEqual(reports.map(r => r.score), [4, 4, 4, 4, null]);
+  assert.deepEqual([reports[4].disconnects, reports[4].returns, reports[4].readings], [1, 1, 30]);
+});
+
+test('party: invalid profiles fail before launching the browser', async () => {
+  await assert.rejects(simulateParty(null, { riders: [
+    { ftp: 900, trace: [{ at: 0, effort: 3 }] }, {},
+  ] }), /2500 watts/);
+  for (const riders of [[{}], [{ ftp: 0 }, {}], Array(6).fill({}), [{ trace: [{ at: 1, effort: 1 }] }, {}]])
+    await assert.rejects(simulateParty(null, { riders }), /Too small|Too big|Start the trace/);
+});
+
+test('party: swapping effort swaps support and a rider can finish alone', async () => {
+  const code = await game(`
+    const mate = world.party.mates[0];
+    let helped = false;
+    world.on('reading', ({body, hostTs}) => {
+      if (mate.here && mate.rawEffort > 1 && body.effort > 0) helped = true;
+      if (hostTs >= 1400 && !mate.here) world.finish({score: helped ? 2 : 1});
+    });
+    world.ready();`);
+  for (const [lead, other, expected] of [[0.55, 1.1, 2], [1.1, 0.55, 1]]) {
+    const reports = await simulateParty(code, { seconds: 2, riders: [
+      { trace: [{ at: 0, effort: lead }] },
+      { trace: [{ at: 0, effort: other }, { at: 1, effort: 0, disconnected: true }] },
+    ] });
+    assert.equal(reports[0].score, expected);
+    assert.equal(reports[1].finished, false);
+  }
+});
+
+test('party: a renderer may need frames before ready without starting the ride', async () => {
+  const code = await game(`
+    let rendered = false;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      rendered = true;
+      world.ready();
+    }));
+    world.on('reading', ({hostTs}) => {
+      if (!rendered || hostTs !== 50) throw Error('ride started during setup');
+      world.finish({score: 1});
+    });`);
+  const reports = await simulateParty(code, { seconds: 1, riders: [{}, {}] });
+  assert.deepEqual(reports.map(r => r.score), [1, 1]);
 });

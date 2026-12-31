@@ -4,6 +4,15 @@ export async function checkStartup(input: {
   code: [number, number];
   files: [string, { start: number; size: number }][];
   build?: Blob;
+  seat?: {
+    ftp: number;
+    party: { me: string; riders: { id: string; name: string }[] };
+    ready: (pedal: () => void, send: (type: string, data: object) => void) => void;
+    sample: (beat: object) => void;
+    receive: (message: { type: string }) => void;
+    acknowledge: (tick: number) => void;
+    finish: () => void;
+  };
   timeout?: number;
   memory?: { rides: number; kept?: string; resume?: { saved: string; seconds: number; meters: number; score: number; progress: number | null } };
   ride?: {
@@ -21,13 +30,13 @@ export async function checkStartup(input: {
   frame.tabIndex = -1;
   frame.setAttribute('aria-hidden', 'true');
   frame.style.cssText = 'position:fixed;top:0;left:0;width:390px;height:760px;opacity:0;pointer-events:none';
-  const ride = input.ride;
+  const { ride, seat } = input;
   const memory = input.memory ?? { rides: 0 };
   const { resume, ...durable } = memory;
   const report = { memory, checkpoints: 0, readings: 0, pauses: 0, finishes: 0, resumed: !!resume, elapsed: 0, assets: 0, progress: null as number | null, saves: 0, finished: false, score: null as number | null };
   if (ride) {
     frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;pointer-events:none';
-    Object.assign(window, { rideReport: report });
+    if (!seat) Object.assign(window, { rideReport: report });
   }
   frame.src = 'https://slingshot.arcady.dev/worlds/player/v1/player.html?q=basic';
   return new Promise<typeof report>((resolve, reject) => {
@@ -72,10 +81,12 @@ export async function checkStartup(input: {
         : ride.rider === 'intervals' ? (phase < 4 ? 1.15 : 0.55)
         : ride.rider === 'stop' && phase >= 2 && phase < 5 ? 0 : 0.75;
       // During a dropout the browser keeps rendering with its last reading.
-      if (!pause && !(sample ? sample.disconnected : ride?.rider === 'dropout' && phase >= 2 && phase < 5)) {
+      const disconnected = sample ? sample.disconnected : ride?.rider === 'dropout' && phase >= 2 && phase < 5;
+      const active = !pause && !disconnected;
+      const speed = ride ? effort * 10 : 8;
+      if (active) {
         report.readings++;
-        const watts = effort * 200, rpm = effort ? 80 : 0;
-        const speed = ride ? effort * 10 : 8;
+        const watts = effort * (seat?.ftp ?? 200), rpm = effort ? 80 : 0;
         send('body', { body: {
           effort, rawEffort: effort, avg2sEffort: effort, watts, rawWatts: watts, avg2sWatts: watts,
           cadenceRpm: rpm, rawCadenceRpm: rpm, avg2sCadenceRpm: rpm,
@@ -85,6 +96,12 @@ export async function checkStartup(input: {
         if (effort) movingSeconds += dt;
         if (meters) send('race', { seconds: movingSeconds, fraction: Math.min(1, distance / meters),
           rate: speed / meters, done: distance >= meters });
+      }
+      if (seat) {
+        seat.sample({ effort: active ? effort : 0, here: !disconnected, moving: active && effort > 0,
+          meters: distance, rate: active ? speed : 0, cadenceRpm: active && effort ? 80 : 0,
+          progress: report.progress, score: report.score ?? 0 });
+        return;
       }
       if (ride?.fps) send('preview-frame', { now: now * 1000 });
       if (ride ? now >= ride.seconds : tick === 12) {
@@ -135,11 +152,12 @@ export async function checkStartup(input: {
           if (![2000, 5000, 10000, 20000].includes(meters)) return end('Use 2000, 5000, 10000 or 20000 for manifest.race.meters, or omit race.');
         }
         initialized = true;
+        if (ride?.fps) timer = window.setInterval(() => send('preview-startup', {}), 50);
         reason = 'Connected, but the game never called world.ready(). Check asset loading and call ready before waiting for bike data.';
         send('init', {
-          rider: { id: 'preview', name: 'Rider', username: 'rider', character: 'cyclist',
+          rider: { id: seat?.party.me ?? 'preview', name: seat?.party.riders.find(r => r.id === seat.party.me)?.name ?? 'Rider', username: 'rider', character: 'cyclist',
             palette: { main: '#ff4d94', accent: '#38bdf8' }, cosmetics: [], level: 1 },
-          session: { memory: durable, ...(resume ? { resume } : {}), phase: 'main', budgetSeconds: 1200, curveScale: 1, seed: 42,
+          session: { ...(seat ? { party: seat.party } : {}), memory: durable, ...(resume ? { resume } : {}), phase: 'main', budgetSeconds: 1200, curveScale: 1, seed: 42,
             ...(meters ? { race: { meters, ghosts: [] } } : {}) },
           caps: { machine: 'bike', power: true, resistance: false, heartRate: false, buttons: false,
             lean: false, reducedMotion: false, qualityTier: 'basic', layout: ride?.layout ?? 'phone',
@@ -170,16 +188,29 @@ export async function checkStartup(input: {
       } else if (m.type === 'ready' && !ready) {
         if (!initialized) return end('Wait for connect() before calling world.ready().');
         ready = true;
+        clearInterval(timer);
         reason = 'The game stopped responding after ready. Check the first few frames with bike data.';
         if (ride) {
           clearTimeout(deadline);
           deadline = window.setTimeout(() => end('Game stopped responding.'), ride.seconds * 1000 + 5000);
           started = performance.now();
         }
-        timer = window.setInterval(pedal, 50);
+        if (seat) {
+          clearTimeout(deadline);
+          seat.ready(pedal, send);
+        } else timer = window.setInterval(pedal, 50);
+      } else if (seat && initialized && !report.finished && ['partyShare', 'partyAct', 'partyPose'].includes(m.type)) {
+        seat.receive(m);
+      } else if (seat && ready && m.type === 'pong' && m.seq === 1000 + tick) {
+        seat.acknowledge(tick);
+        if (!report.finished && ride && report.elapsed >= ride.seconds) {
+          responded = true;
+          if (!pending) end();
+        }
       } else if (ride && ready && m.type === 'finish') {
         if (++report.finishes > 1) return end('Game sent finish more than once.');
         report.finished = true;
+        seat?.finish();
         clearInterval(timer);
         if ((m.result?.outcome ?? 'completed') === 'completed') {
           delete memory.resume;
@@ -203,7 +234,7 @@ export async function checkStartup(input: {
         memory.kept = m.kept;
         report.saves++;
         send('saveStatus', { status: 'local' });
-      } else if (m.type === 'pong' && (ride ? report.elapsed >= ride.seconds : tick === 12) && m.seq === 12) {
+      } else if (!seat && m.type === 'pong' && (ride ? report.elapsed >= ride.seconds : tick === 12) && m.seq === 12) {
         responded = true;
         if (!pending && !report.finished) end();
       }

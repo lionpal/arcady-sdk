@@ -67,6 +67,33 @@ Each run prints one JSON line with elapsed seconds, distinct assets requested, t
 
 Ask for up to six captures before the time limit. The browser captures the game at or just after each requested time while the ride is running. Check that the action reads on both phone and tablet. The local player uses synthetic bike data, a fresh session and the basic graphics tier. Use the app to check its HUD, actual sensors and saved progress across rides.
 
+## Test a group ride
+
+Put two to five riders in `party.json`. Here, the first rider holds a steady pace. The second pushes, drops out at four seconds and comes back at an easier pace.
+
+~~~json
+[
+  { "rider": "steady", "ftp": 120 },
+  { "ftp": 300, "trace": [
+    { "at": 0, "effort": 1.1 },
+    { "at": 4, "effort": 0, "disconnected": true },
+    { "at": 7, "effort": 0.5 }
+  ] }
+]
+~~~
+
+~~~sh
+npx arcady-test world.zip --party party.json --seconds 10
+~~~
+
+Effort is relative to each rider’s FTP. At 75%, a rider with a 120 W FTP produces 90 W. A rider with a 300 W FTP produces 225 W.
+
+Each rider runs a copy of your game with a separate save. The JSON report lists riders in file order, starting at `r1`. Add `--require-finish` to check that everyone finishes. From Node, import `simulateParty` from `@arcady/sdk/testing` and pass the build and `{ riders, seconds: 10 }`.
+
+Try switching the traces. Who gets a chance to recover? Can one rider carry on when everyone else drops out? Check `mate.here` before counting effort. For a one-time reward, give `world.party.act` a shared key and award it on `partyActed`. If two riders claim it on the same tick, the first seat wins and the other gets `partyMissed`.
+
+This runs locally. My Worlds still opens solo, so keep a path through the game when `world.party` is null.
+
 ## Check a returning rider
 
 Star Trail adds a star every three seconds of pedaling. End a ride early and the stars you earned should still be there tomorrow.

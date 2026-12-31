@@ -44,3 +44,21 @@ export async function simulateRevisit(build, input = {}, previousBuild) {
     { ...second, completedRides: final.rides, restored: memory.kept !== undefined },
   ];
 }
+
+const partyOptions = options.pick({ seconds: true, layout: true, fps: true, failAsset: true }).extend({
+  riders: z.array(options.pick({ rider: true, trace: true, fixture: true }).extend({
+    ftp: z.number().int().min(1).max(1000).default(200),
+  })).min(2).max(5),
+});
+
+export async function simulateParty(build, input) {
+  const { riders, ...ride } = partyOptions.parse(input);
+  for (const { ftp, ...rider } of riders) {
+    parse({ ...ride, ...rider });
+    if (rider.trace?.some(row => row.effort * ftp > 2500))
+      throw Error('Keep power at or below 2500 watts in each rider trace.');
+  }
+  // Each sandbox loads and decodes the complete build on the same machine.
+  const result = await run(build, 45000 * riders.length, { ...ride, riders, fps: ride.fps ?? 30 });
+  return result.riders;
+}
